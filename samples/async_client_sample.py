@@ -1,4 +1,4 @@
-"""Asynchronous Mailjet SDK usage example using AsyncClient (httpx2)."""
+"""Asynchronous Mailjet SDK usage example using AsyncClient (httpx2) and MockMailjetClient."""
 
 from __future__ import annotations
 
@@ -7,22 +7,17 @@ import os
 import uuid
 from typing import TYPE_CHECKING
 
+from mailjet_rest import Config, MockMailjetClient
+from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder
+from mailjet_rest.utils.guardrails import SecurityGuard
+
 
 if TYPE_CHECKING:
     from mailjet_rest.types import SendV31Payload
 
 
-async def main() -> None:
-    """Demonstrate AsyncClient health check, RFC 8058 builders, send_v31, update, and stream pagination."""
-    from mailjet_rest import AsyncClient, Config  # ruff: ignore[import-outside-top-level]
-    from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder  # ruff: ignore[import-outside-top-level]
-
-    api_key = os.environ.get("MJ_APIKEY_PUBLIC", "")
-    api_secret = os.environ.get("MJ_APIKEY_PRIVATE", "")
-    if not api_key or not api_secret:
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run this sample.")
-        return
-
+def _build_sample_payload() -> SendV31Payload:
+    """Build a sandbox Send API v3.1 payload with RFC 8058 unsubscribe headers."""
     message = (
         MessageBuilder()
         .set_sender("pilot@mailjet.com", "Mailjet Pilot")
@@ -33,9 +28,44 @@ async def main() -> None:
         .set_list_unsubscribe("https://example.com/unsubscribe", "unsubscribe@example.com")
         .build()
     )
-    payload: SendV31Payload = SendPayloadBuilder().add_message(message).set_sandbox_mode(True).build()
+    return SendPayloadBuilder().add_message(message).set_sandbox_mode(True).build()
 
-    async with AsyncClient(auth=(api_key, api_secret), config=Config(max_retries=2, warn_unclosed=True)) as client:
+
+async def _run_offline_mock(payload: SendV31Payload) -> None:
+    """Exercise async MockMailjetClient workflows without network I/O."""
+    tls_ctx = SecurityGuard.create_tls_context()
+    config = Config(max_retries=2, warn_unclosed=True, user_agent="async-sample/1.0", ssl_context=tls_ctx)
+    print(f"[offline mock] Config: {config!r}")
+
+    async with MockMailjetClient() as client:
+        client.queue_response(status_code=200, payload={"Messages": [{"Status": "success"}]})
+        client.set_route_response(
+            "contact",
+            method="GET",
+            payload={"Count": 1, "Total": 1, "Data": [{"ID": 101, "Email": "passenger1@mailjet.com"}]},
+        )
+        send_resp = await client.send_v31.create(data=payload)
+        print(f"[offline mock] Send v3.1 status: {send_resp.status_code}")
+
+        async for contact in client.contact.stream(chunk_size=100, max_items=5):
+            print(f"[offline mock] Streamed contact: {contact.get('Email')}")
+
+
+async def main() -> None:
+    """Demonstrate AsyncClient health check, TLS context, send_v31, update, and stream pagination."""
+    payload = _build_sample_payload()
+    api_key = os.environ.get("MJ_APIKEY_PUBLIC", "")
+    api_secret = os.environ.get("MJ_APIKEY_PRIVATE", "")
+    if not api_key or not api_secret:
+        await _run_offline_mock(payload)
+        return
+
+    from mailjet_rest import AsyncClient  # ruff: ignore[import-outside-top-level]
+
+    tls_ctx = SecurityGuard.create_tls_context()
+    config = Config(max_retries=2, warn_unclosed=True, user_agent="async-sample/1.0", ssl_context=tls_ctx)
+
+    async with AsyncClient(auth=(api_key, api_secret), config=config) as client:
         if not await client.ping():
             print("Mailjet API ping failed; check credentials or connectivity.")
             return

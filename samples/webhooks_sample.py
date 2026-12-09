@@ -1,3 +1,5 @@
+"""Examples for Mailjet Webhook Registration, Signature Verification, and Payload Parsing."""
+
 from __future__ import annotations
 
 import hashlib
@@ -6,18 +8,27 @@ import os
 import time
 from typing import Any
 
-from mailjet_rest import Client, verify_webhook_signature
+from mailjet_rest import (
+    Client,
+    Config,
+    MockMailjetClient,
+    parse_webhook_batch,
+    parse_webhook_event,
+    verify_webhook_payload,
+    verify_webhook_signature,
+)
 
 
-def _get_client() -> Client:
+def _get_client(*, dry_run: bool = False) -> Client:
     """Create a Mailjet v3 Client lazily from environment credentials."""
     return Client(
         auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")),
+        config=Config(user_agent="webhooks-sample/1.0", dry_run=dry_run),
     )
 
 
-def setup_webhook(client: Client | None = None) -> Any:
-    """POST https://api.mailjet.com/v3/REST/eventcallbackurl"""
+def setup_webhook(client: Client | MockMailjetClient | None = None) -> Any:
+    """POST https://api.mailjet.com/v3/REST/eventcallbackurl."""
     data = {
         "EventType": "open",
         "Url": "https://www.mydomain.com/webhook",
@@ -26,49 +37,82 @@ def setup_webhook(client: Client | None = None) -> Any:
     return (client or _get_client()).eventcallbackurl.create(data=data)
 
 
-def list_webhooks(client: Client | None = None) -> Any:
-    """GET https://api.mailjet.com/v3/REST/eventcallbackurl"""
+def list_webhooks(client: Client | MockMailjetClient | None = None) -> Any:
+    """GET https://api.mailjet.com/v3/REST/eventcallbackurl."""
     return (client or _get_client()).eventcallbackurl.get()
 
 
-def get_webhook(webhook_id: int, client: Client | None = None) -> Any:
-    """GET https://api.mailjet.com/v3/REST/eventcallbackurl/{id}"""
+def get_webhook(webhook_id: int, client: Client | MockMailjetClient | None = None) -> Any:
+    """GET https://api.mailjet.com/v3/REST/eventcallbackurl/{id}."""
     return (client or _get_client()).eventcallbackurl.get(id=webhook_id)
 
 
 def update_webhook(
     webhook_id: int,
     url: str = "https://www.mydomain.com/webhook-v2",
-    client: Client | None = None,
+    client: Client | MockMailjetClient | None = None,
 ) -> Any:
-    """PUT https://api.mailjet.com/v3/REST/eventcallbackurl/{id}"""
+    """PUT https://api.mailjet.com/v3/REST/eventcallbackurl/{id}."""
     return (client or _get_client()).eventcallbackurl.update(
         id=webhook_id,
         data={"Url": url, "Status": "alive"},
     )
 
 
-def delete_webhook(webhook_id: int, client: Client | None = None) -> Any:
-    """DELETE https://api.mailjet.com/v3/REST/eventcallbackurl/{id}"""
+def delete_webhook(webhook_id: int, client: Client | MockMailjetClient | None = None) -> Any:
+    """DELETE https://api.mailjet.com/v3/REST/eventcallbackurl/{id}."""
     return (client or _get_client()).eventcallbackurl.delete(id=webhook_id)
 
 
 def verify_webhook_demo() -> bool:
-    """Demonstrate offline constant-time HMAC-SHA256 webhook verification with replay protection."""
+    """Demonstrate offline constant-time HMAC-SHA256 verification and event/batch parsing.
+
+    Returns:
+        bool: ``True`` when signature, payload, single-event, and batch-event checks succeed.
+    """
     payload = b'{"event":"open","MessageID":123456}'
     demo_secret = "demo_signing_key"  # pragma: allowlist secret
     sig = hmac.new(demo_secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
     now_ts = int(time.time())
+
     valid = verify_webhook_signature(payload, sig, demo_secret, timestamp_unix=now_ts, max_age_seconds=300)
     expired = verify_webhook_signature(payload, sig, demo_secret, timestamp_unix=now_ts - 3600, max_age_seconds=300)
-    return valid and not expired
+    payload_ok = verify_webhook_payload(
+        payload,
+        demo_secret,
+        headers={"X-Mailjet-Signature": f"sha256={sig}", "X-Mailjet-Timestamp": str(now_ts)},
+    )
+    single_event = parse_webhook_event(
+        payload,
+        demo_secret,
+        headers={"X-Mailjet-Signature": sig},
+    )
+    batch_payload = b'[{"event":"sent","MessageID":1},{"event":"click","MessageID":2}]'
+    batch_sig = hmac.new(demo_secret.encode("utf-8"), batch_payload, hashlib.sha256).hexdigest()
+    batch_events = parse_webhook_batch(
+        batch_payload,
+        demo_secret,
+        headers={"X-Mailjet-Signature": batch_sig},
+    )
+    return valid and not expired and payload_ok and single_event.get("event") == "open" and len(batch_events) == 2
 
 
 if __name__ == "__main__":
     demo_ok = verify_webhook_demo()
     print(f"verify_webhook_demo: {demo_ok}")
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run live webhook calls.")
+        with MockMailjetClient() as mock_client:
+            mock_client.set_route_response(
+                "eventcallbackurl",
+                method="POST",
+                status_code=201,
+                payload={"Count": 1, "Total": 1, "Data": [{"ID": 700}]},
+            )
+            created = setup_webhook(client=mock_client)
+            wid = created.json()["Data"][0]["ID"]
+            print(f"[offline mock] setup_webhook: {created.status_code}, id={wid}")
+            print(f"[offline mock] update_webhook: {update_webhook(wid, client=mock_client).status_code}")
+            print(f"[offline mock] delete_webhook: {delete_webhook(wid, client=mock_client).status_code}")
     else:
         with _get_client() as mailjet30:
             listed = list_webhooks(client=mailjet30)

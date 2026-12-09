@@ -1,40 +1,46 @@
+"""Examples for Mailjet Inbound Parse API route configuration."""
+
 from __future__ import annotations
 
 import json
 import os
 from typing import Any
 
-from mailjet_rest import Client
+from mailjet_rest import Client, Config, MockMailjetClient
 
 
-def _get_client() -> Client:
+def _get_client(*, dry_run: bool = False) -> Client:
     """Create a Mailjet v3 Client lazily from environment credentials."""
     return Client(
         auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")),
+        config=Config(user_agent="parse-api-sample/1.0", dry_run=dry_run),
     )
 
 
-def basic_setup(client: Client | None = None) -> Any:
-    """POST / PUT https://api.mailjet.com/v3/REST/parseroute"""
+def basic_setup(client: Client | MockMailjetClient | None = None) -> Any:
+    """POST / PUT https://api.mailjet.com/v3/REST/parseroute."""
     active_client = client or _get_client()
     data = {"Url": "https://www.mydomain.com/mj_parse.php"}
 
-    # 1. Mailjet allows only one default parseroute per API Key.
-    # We must check if one already exists to prevent the MJ18 Conflict error.
     get_resp = active_client.parseroute.get()
-
     if get_resp.status_code == 200 and get_resp.json().get("Data"):
-        # 2. If it exists, grab the ID and update the existing route
         route_id = get_resp.json()["Data"][0]["ID"]
         return active_client.parseroute.update(id=route_id, data=data)
 
-    # 3. Otherwise, safely create a new one
     return active_client.parseroute.create(data=data)
 
 
 if __name__ == "__main__":
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run this sample.")
+        with MockMailjetClient() as mock_client:
+            mock_client.set_route_response(
+                "parseroute",
+                method="POST",
+                status_code=201,
+                payload={"Count": 1, "Total": 1, "Data": [{"ID": 10, "Url": "https://www.mydomain.com/mj_parse.php"}]},
+            )
+            result = basic_setup(client=mock_client)
+            print(f"[offline mock] parseroute status: {result.status_code}")
         raise SystemExit(0)
 
     with _get_client() as mailjet30:

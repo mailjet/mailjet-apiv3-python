@@ -1,22 +1,26 @@
+"""Examples for Mailjet Email Templates and Send API v3.1 template rendering."""
+
 from __future__ import annotations
 
 import os
 import uuid
 from typing import Any
 
-from mailjet_rest import Client
+from mailjet_rest import Client, Config, MockMailjetClient
 from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder, TemplateContentBuilder
+from mailjet_rest.errors import MailjetApiError
 
 
-def _get_client(version: str = "v3") -> Client:
+def _get_client(version: str = "v3", *, dry_run: bool = False) -> Client:
     """Create a Mailjet Client lazily from environment credentials."""
     return Client(
         auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")),
-        version=version,
+        config=Config(version=version, user_agent="email-template-sample/1.0", dry_run=dry_run),
     )
 
 
-def create_a_template(client: Client | None = None) -> Any:
+def create_a_template(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create a new Mailjet email template."""
     data = {
         "Author": "John Doe",
         "Categories": ["newsletter"],
@@ -33,7 +37,8 @@ def create_a_template(client: Client | None = None) -> Any:
     return (client or _get_client()).template.create(data=data)
 
 
-def create_a_template_detailcontent(template_id: int = 0, client: Client | None = None) -> Any:
+def create_a_template_detailcontent(template_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Upload HTML and text content for an email template."""
     data = (
         TemplateContentBuilder()
         .set_content(
@@ -45,7 +50,8 @@ def create_a_template_detailcontent(template_id: int = 0, client: Client | None 
     return (client or _get_client()).template_detailcontent.create(id=template_id, data=data)
 
 
-def use_templates_with_send_api(client: Client | None = None) -> Any:
+def use_templates_with_send_api(client: Client | MockMailjetClient | None = None) -> Any:
+    """Send an email using a Mailjet template ID in Send API v3.1."""
     message = (
         MessageBuilder()
         .set_sender("pilot@mailjet.com", "Mailjet Pilot")
@@ -59,7 +65,24 @@ def use_templates_with_send_api(client: Client | None = None) -> Any:
 
 if __name__ == "__main__":
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run this sample.")
+        with MockMailjetClient() as mock_client:
+            mock_client.set_route_response(
+                "template",
+                method="POST",
+                status_code=201,
+                payload={"Count": 1, "Total": 1, "Data": [{"ID": 321}]},
+            )
+            tpl_res = create_a_template(client=mock_client)
+            t_id = tpl_res.json()["Data"][0]["ID"]
+            print(f"[offline mock] create_a_template: {tpl_res.status_code}, id={t_id}")
+            print(
+                f"[offline mock] create_a_template_detailcontent: "
+                f"{create_a_template_detailcontent(t_id, client=mock_client).status_code}"
+            )
+            print(
+                f"[offline mock] use_templates_with_send_api: "
+                f"{use_templates_with_send_api(client=mock_client).status_code}"
+            )
         raise SystemExit(0)
 
     with _get_client("v3") as mailjet30, _get_client("v3.1") as mailjet31:
@@ -75,7 +98,7 @@ if __name__ == "__main__":
                 try:
                     r = f(arg, client=cli) if arg is not None else f(client=cli)
                     print(f"{f.__name__}: {r.status_code if hasattr(r, 'status_code') else r}")
-                except Exception as e:
-                    print(f"{f.__name__} failed: {e}")
-        except Exception as e:
-            print(f"Failed: {e}")
+                except MailjetApiError as exc:
+                    print(f"{f.__name__} failed: {exc}")
+        except MailjetApiError as exc:
+            print(f"Failed: {exc}")

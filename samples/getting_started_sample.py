@@ -1,3 +1,5 @@
+"""Getting started examples covering Send API v3.1, contacts, webhooks, and templates."""
+
 from __future__ import annotations
 
 import logging
@@ -7,22 +9,24 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from mailjet_rest import Client
+from mailjet_rest import Client, Config, MockMailjetClient
 from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder, TemplateContentBuilder
+from mailjet_rest.errors import MailjetApiError
 
 
 logging.getLogger("mailjet_rest.client").setLevel(logging.CRITICAL)
 
 
-def _get_client(version: str = "v3") -> Client:
+def _get_client(version: str = "v3", *, dry_run: bool = False) -> Client:
     """Create a Mailjet Client lazily from environment credentials."""
     return Client(
         auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")),
-        version=version,
+        config=Config(version=version, user_agent="getting-started-sample/1.0", dry_run=dry_run),
     )
 
 
-def send_messages(client: Client | None = None) -> Any:
+def send_messages(client: Client | MockMailjetClient | None = None) -> Any:
+    """Send a basic sandbox email via Send API v3.1."""
     message = (
         MessageBuilder()
         .set_sender("pilot@mailjet.com", "Mailjet Pilot")
@@ -37,7 +41,8 @@ def send_messages(client: Client | None = None) -> Any:
     return (client or _get_client("v3.1")).send.create(data=payload)
 
 
-def send_messages_with_builder(client: Client | None = None) -> Any:
+def send_messages_with_builder(client: Client | MockMailjetClient | None = None) -> Any:
+    """Send an email with a sandboxed temporary attachment using MessageBuilder."""
     with tempfile.TemporaryDirectory() as safe_dir:
         test_file = Path(safe_dir) / "flight_manifest.txt"
         test_file.write_text("Passenger: John Doe. Class: First. Status: Cleared.", encoding="utf-8")
@@ -58,14 +63,16 @@ def send_messages_with_builder(client: Client | None = None) -> Any:
         return (client or _get_client("v3.1")).send.create(data=payload)
 
 
-def retrieve_messages_from_campaign(client: Client | None = None) -> Any:
+def retrieve_messages_from_campaign(client: Client | MockMailjetClient | None = None) -> Any:
+    """Retrieve messages associated with the latest campaign."""
     active_client = client or _get_client("v3")
     cmp_res = active_client.campaign.get(filters={"Limit": 1})
     c_id = cmp_res.json()["Data"][0]["ID"] if cmp_res.status_code == 200 and cmp_res.json().get("Data") else 0
     return active_client.message.get(filters={"CampaignID": c_id})
 
 
-def retrieve_message(client: Client | None = None) -> Any:
+def retrieve_message(client: Client | MockMailjetClient | None = None) -> Any:
+    """Fetch the most recent message record by ID."""
     active_client = client or _get_client("v3")
     msg_res = active_client.message.get(filters={"Limit": 1})
     _id = msg_res.json()["Data"][0]["ID"] if msg_res.status_code == 200 and msg_res.json().get("Data") else 0
@@ -74,7 +81,8 @@ def retrieve_message(client: Client | None = None) -> Any:
     return active_client.message.get(id=_id)
 
 
-def view_message_history(client: Client | None = None) -> Any:
+def view_message_history(client: Client | MockMailjetClient | None = None) -> Any:
+    """Fetch delivery event history for the most recent message."""
     active_client = client or _get_client("v3")
     msg_res = active_client.message.get(filters={"Limit": 1})
     _id = msg_res.json()["Data"][0]["ID"] if msg_res.status_code == 200 and msg_res.json().get("Data") else 0
@@ -83,16 +91,17 @@ def view_message_history(client: Client | None = None) -> Any:
     return active_client.messagehistory.get(id=_id)
 
 
-def retrieve_statistic(client: Client | None = None) -> Any:
+def retrieve_statistic(client: Client | MockMailjetClient | None = None) -> Any:
+    """Retrieve lifetime API key message statistics."""
     filters = {"CounterSource": "APIKey", "CounterTiming": "Message", "CounterResolution": "Lifetime"}
     return (client or _get_client("v3")).statcounters.get(filters=filters)
 
 
-def setup_webhook(client: Client | None = None) -> Any:
+def setup_webhook(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create or update the open-event webhook callback URL."""
     active_client = client or _get_client("v3")
     data = {"EventType": "open", "Url": f"https://www.mydomain.com/webhook_{uuid.uuid4().hex[:6]}", "Status": "alive"}
 
-    # Mailjet only allows 1 webhook per EventType. Check if one already exists.
     get_webhook = active_client.eventcallbackurl.get(filters={"EventType": "open"})
     if get_webhook.status_code == 200 and get_webhook.json().get("Data"):
         w_id = get_webhook.json()["Data"][0]["ID"]
@@ -101,7 +110,8 @@ def setup_webhook(client: Client | None = None) -> Any:
     return active_client.eventcallbackurl.create(data=data)
 
 
-def setup_parse_api(client: Client | None = None) -> Any:
+def setup_parse_api(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create or update the inbound Parse API route."""
     active_client = client or _get_client("v3")
     data = {"Url": f"https://www.mydomain.com/mj_parse_{uuid.uuid4().hex[:6]}.php"}
     get_parse = active_client.parseroute.get()
@@ -111,7 +121,8 @@ def setup_parse_api(client: Client | None = None) -> Any:
     return active_client.parseroute.create(data=data)
 
 
-def create_segmentation_filter(client: Client | None = None) -> Any:
+def create_segmentation_filter(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create a contact segmentation filter."""
     data = {
         "Description": "Test Filter",
         "Expression": "(age<35)",
@@ -120,7 +131,8 @@ def create_segmentation_filter(client: Client | None = None) -> Any:
     return (client or _get_client("v3")).contactfilter.create(data=data)
 
 
-def manage_contacts_bulk(client: Client | None = None) -> Any:
+def manage_contacts_bulk(client: Client | MockMailjetClient | None = None) -> Any:
+    """Bulk-add a contact to the first available contact list."""
     active_client = client or _get_client("v3")
     lists_res = active_client.contactslist.get(filters={"Limit": 1})
     if lists_res.status_code == 200 and lists_res.json().get("Data"):
@@ -130,7 +142,8 @@ def manage_contacts_bulk(client: Client | None = None) -> Any:
     return lists_res
 
 
-def update_template_content(client: Client | None = None) -> Any:
+def update_template_content(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create a template and populate its HTML content and custom headers."""
     active_client = client or _get_client("v3")
     payload = (
         TemplateContentBuilder()
@@ -138,7 +151,6 @@ def update_template_content(client: Client | None = None) -> Any:
         .set_headers({"X-Custom-Header": "Flight-Update", "X-Priority": "1"})
         .build()
     )
-    # Dynamically create a fresh template to ensure a valid ID exists
     t_res = active_client.template.create(
         data={"Name": f"Getting Started Template {uuid.uuid4().hex[:6]}", "Author": "Test", "EditMode": 1}
     )
@@ -150,7 +162,12 @@ def update_template_content(client: Client | None = None) -> Any:
 
 if __name__ == "__main__":
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run this sample.")
+        dry_cfg = Config(version="v3.1", dry_run=True, user_agent="getting-started-sample/1.0")
+        print(f"[offline dry-run] Config: {dry_cfg!r}")
+        with MockMailjetClient() as mock_client:
+            for fn in (send_messages, send_messages_with_builder, retrieve_statistic, setup_webhook, setup_parse_api):
+                res = fn(client=mock_client)
+                print(f"[offline mock] {fn.__name__}: {res.status_code}")
         raise SystemExit(0)
 
     with _get_client("v3") as mailjet30, _get_client("v3.1") as mailjet31:
@@ -172,5 +189,5 @@ if __name__ == "__main__":
             try:
                 r = f(client=cli)
                 print(f"{f.__name__}: {r.status_code if hasattr(r, 'status_code') else r}")
-            except Exception as e:
-                print(f"{f.__name__} failed: {e}")
+            except MailjetApiError as exc:
+                print(f"{f.__name__} failed: {exc}")

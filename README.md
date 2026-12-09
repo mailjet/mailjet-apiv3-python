@@ -167,11 +167,14 @@ We provide a universal management script (`manage.sh`) to simplify local develop
 ./manage.sh env_setup
 conda activate mailjet-dev
 
-# 2. Run the test suite, branch coverage gate (>= 93%), mutation tests, and fuzzers
+# 2. Run the test suite, branch coverage gate (>= 93%), mutation gate, and fuzzers
 ./manage.sh test_all
 ./manage.sh test_cov
-./manage.sh mutation
+./manage.sh mutation_gate
 ./manage.sh fuzz_all
+./manage.sh fuzz_campaign
+./manage.sh harvest_dict
+./manage.sh test_examples  # offline-safe via dry_run / MockMailjetClient when credentials are unset
 
 # 3. Run the performance profilers
 ./manage.sh perf_bench

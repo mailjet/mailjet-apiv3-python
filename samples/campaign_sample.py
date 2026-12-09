@@ -1,3 +1,5 @@
+"""Examples for Mailjet Campaign Drafts, Scheduling, and Send API v3.1."""
+
 from __future__ import annotations
 
 import datetime
@@ -5,23 +7,23 @@ import os
 import uuid
 from typing import Any
 
-from mailjet_rest import Client
+from mailjet_rest import Client, Config, MockMailjetClient
 from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder, TemplateContentBuilder
+from mailjet_rest.errors import MailjetApiError
 
 
-def _get_client(version: str = "v3") -> Client:
+def _get_client(version: str = "v3", *, dry_run: bool = False) -> Client:
     """Create a Mailjet Client lazily from environment credentials."""
     return Client(
         auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")),
-        version=version,
+        config=Config(version=version, user_agent="campaign-sample/1.0", dry_run=dry_run),
     )
 
 
-def create_a_campaign_draft(client: Client | None = None) -> Any:
-    """POST https://api.mailjet.com/v3/REST/campaigndraft"""
+def create_a_campaign_draft(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create a campaign draft with a dynamically resolved sender and contact list."""
     active_client = client or _get_client()
 
-    # 1. Fetch a validated & active sender
     sender_res = active_client.sender.get(filters={"Limit": 1, "Status": "Active"})
     sender_email = (
         sender_res.json()["Data"][0]["Email"]
@@ -29,12 +31,10 @@ def create_a_campaign_draft(client: Client | None = None) -> Any:
         else "Mister@mailjet.com"
     )
 
-    # 2. Create a new contact list dynamically
     list_res = active_client.contactslist.create(data={"Name": f"Campaign Test List {uuid.uuid4().hex[:6]}"})
-    list_id = list_res.json()["Data"][0]["ID"] if list_res.status_code == 201 else 0
+    list_id = list_res.json()["Data"][0]["ID"] if list_res.status_code == 201 and list_res.json().get("Data") else 0
 
     if list_id:
-        # 3. Create the contact in the global contact list first so listrecipient can resolve it
         contact_email = f"test+{uuid.uuid4().hex[:6]}@mailjet.com"
         active_client.contact.create(data={"Email": contact_email})
         active_client.listrecipient.create(data={"ContactAlt": contact_email, "ListID": list_id})
@@ -50,7 +50,8 @@ def create_a_campaign_draft(client: Client | None = None) -> Any:
     return active_client.campaigndraft.create(data=data)
 
 
-def by_adding_custom_content(draft_id: int = 0, client: Client | None = None) -> Any:
+def by_adding_custom_content(draft_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Attach HTML and text content to an existing campaign draft."""
     data = (
         TemplateContentBuilder()
         .set_headers({"X-Custom": "object"})
@@ -63,19 +64,20 @@ def by_adding_custom_content(draft_id: int = 0, client: Client | None = None) ->
     return (client or _get_client()).campaigndraft_detailcontent.create(id=draft_id, data=data)
 
 
-def schedule_the_campaign(draft_id: int = 0, client: Client | None = None) -> Any:
-    future_date = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=7)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+def schedule_the_campaign(draft_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Schedule a campaign draft for future delivery."""
+    future_date = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     data = {"Date": future_date}
     return (client or _get_client()).campaigndraft_schedule.create(id=draft_id, data=data)
 
 
-def send_the_campaign_right_away(draft_id: int = 0, client: Client | None = None) -> Any:
+def send_the_campaign_right_away(draft_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Trigger immediate delivery of a campaign draft."""
     return (client or _get_client()).campaigndraft_send.create(id=draft_id)
 
 
-def api_call_requirements(client: Client | None = None) -> Any:
+def api_call_requirements(client: Client | MockMailjetClient | None = None) -> Any:
+    """Send a sandbox Send API v3.1 message with campaign tracking fields."""
     message = (
         MessageBuilder()
         .set_sender("pilot@mailjet.com", "Mailjet Pilot")
@@ -94,41 +96,54 @@ def api_call_requirements(client: Client | None = None) -> Any:
 
 if __name__ == "__main__":
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run this sample.")
-        raise SystemExit(0)
+        with MockMailjetClient() as mock_client:
+            mock_client.set_route_response(
+                "campaigndraft",
+                method="POST",
+                status_code=201,
+                payload={"Count": 1, "Total": 1, "Data": [{"ID": 42}]},
+            )
+            res = create_a_campaign_draft(client=mock_client)
+            draft_id = res.json()["Data"][0]["ID"]
+            print(f"[offline mock] create_a_campaign_draft: {res.status_code}, draft_id={draft_id}")
+            print(
+                f"[offline mock] by_adding_custom_content: {by_adding_custom_content(draft_id, client=mock_client).status_code}"
+            )
+            print(
+                f"[offline mock] schedule_the_campaign: {schedule_the_campaign(draft_id, client=mock_client).status_code}"
+            )
+            print(f"[offline mock] api_call_requirements: {api_call_requirements(client=mock_client).status_code}")
+    else:
+        with _get_client("v3") as mailjet30, _get_client("v3.1") as mailjet31:
+            d_id1 = 0
+            try:
+                res1 = create_a_campaign_draft(client=mailjet30)
+                print(f"create_a_campaign_draft: {res1.status_code}")
+                d_id1 = res1.json()["Data"][0]["ID"] if res1.status_code == 201 else 0
+            except MailjetApiError as exc:
+                print(f"create_a_campaign_draft failed: {exc}")
 
-    with _get_client("v3") as mailjet30, _get_client("v3.1") as mailjet31:
-        d_id1 = 0
-        try:
-            res1 = create_a_campaign_draft(client=mailjet30)
-            print(f"create_a_campaign_draft: {res1.status_code}")
-            d_id1 = res1.json()["Data"][0]["ID"] if res1.status_code == 201 else 0
-        except Exception as e:
-            print(f"create_a_campaign_draft failed: {e}")
+            for step_name, fn, arg, cli in (
+                ("by_adding_custom_content", by_adding_custom_content, d_id1, mailjet30),
+                ("schedule_the_campaign", schedule_the_campaign, d_id1, mailjet30),
+            ):
+                try:
+                    res = fn(arg, client=cli)
+                    print(f"{step_name}: {res.status_code}")
+                except MailjetApiError as exc:
+                    print(f"{step_name} failed: {exc}")
 
-        try:
-            res_content = by_adding_custom_content(d_id1, client=mailjet30)
-            print(f"by_adding_custom_content: {res_content.status_code}")
-        except Exception as e:
-            print(f"by_adding_custom_content failed: {e}")
+            try:
+                res2 = create_a_campaign_draft(client=mailjet30)
+                d_id2 = res2.json()["Data"][0]["ID"] if res2.status_code == 201 else 0
+                by_adding_custom_content(d_id2, client=mailjet30)
+                res_send = send_the_campaign_right_away(d_id2, client=mailjet30)
+                print(f"send_the_campaign_right_away: {res_send.status_code}")
+            except MailjetApiError as exc:
+                print(f"send_the_campaign_right_away failed: {exc}")
 
-        try:
-            res_sched = schedule_the_campaign(d_id1, client=mailjet30)
-            print(f"schedule_the_campaign: {res_sched.status_code}")
-        except Exception as e:
-            print(f"schedule_the_campaign failed: {e}")
-
-        try:
-            res2 = create_a_campaign_draft(client=mailjet30)
-            d_id2 = res2.json()["Data"][0]["ID"] if res2.status_code == 201 else 0
-            by_adding_custom_content(d_id2, client=mailjet30)
-            res_send = send_the_campaign_right_away(d_id2, client=mailjet30)
-            print(f"send_the_campaign_right_away: {res_send.status_code}")
-        except Exception as e:
-            print(f"send_the_campaign_right_away failed: {e}")
-
-        try:
-            res_api = api_call_requirements(client=mailjet31)
-            print(f"api_call_requirements: {res_api.status_code}")
-        except Exception as e:
-            print(f"api_call_requirements failed: {e}")
+            try:
+                res_api = api_call_requirements(client=mailjet31)
+                print(f"api_call_requirements: {res_api.status_code}")
+            except MailjetApiError as exc:
+                print(f"api_call_requirements failed: {exc}")
