@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -13,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from mailjet_rest import (
+    MAX_WEBHOOK_PAYLOAD_BYTES,
     ApiError,
     Client,
     Config,
@@ -20,6 +22,8 @@ from mailjet_rest import (
     MailjetAuthError,
     MockMailjetClient,
     ValidationError,
+    WebhookEvent,
+    WebhookVerificationError,
     parse_webhook_batch,
     parse_webhook_event,
     verify_webhook_payload,
@@ -66,6 +70,10 @@ def safe_cleanup(action: Callable[..., Any], name: str, **kwargs: Any) -> None:
         print(f"[FAIL] CLEANUP: {name} raised unexpected exception: {exc}")
 
 
+async def _verify_mock_async_stream(mock_client: MockMailjetClient) -> list[dict[str, Any]]:
+    return [item async for item in mock_client.contact.stream()]
+
+
 def run_offline_v111_smoke() -> None:
     """Verify v1.11.0 Config, TLS context, MockMailjetClient, and webhook helpers offline."""
     section("Ecosystem DX (v1.11.0: Config, TLS, MockMailjetClient & Webhooks)")
@@ -84,12 +92,19 @@ def run_offline_v111_smoke() -> None:
         )
         mock_res = mock_client.send_v31.create(data={"Messages": [{"Subject": "Offline Smoke"}]})
         _require(mock_res.status_code == 200, "MockMailjetClient queued response failed.")
-        streamed = list(mock_client.contact.stream())
-        _require(len(streamed) == 1, "MockMailjetClient stream did not yield routed Data item.")
         mock_client.assert_called_once("send_v31", "POST")
+        _require(len(mock_client.calls_for("send_v31", "POST")) == 1, "calls_for() mismatch.")
+
+        sync_streamed = list(mock_client.contact.stream())
+        async_streamed = asyncio.run(_verify_mock_async_stream(mock_client))
+        _require(len(sync_streamed) == 1 and len(async_streamed) == 1, "Sync/async stream mismatch.")
+        _require(mock_client.last_request is not None, "last_request should be populated.")
+        _require(len(mock_client.sent_requests) == 3, "Expected 3 sent_requests.")
+        mock_client.reset()
+        _require(len(mock_client.sent_requests) == 0, "reset() should clear sent_requests.")
 
     secret = "smoke_webhook_secret"  # pragma: allowlist secret
-    single_payload = b'{"event":"sent","time":1700000000,"MessageID":42}'
+    single_payload = b'{"event":"sent","time":1700000000,"MessageID":42,"email":"pilot@mailjet.com"}'
     single_sig = hmac.new(secret.encode("utf-8"), single_payload, hashlib.sha256).hexdigest()
     _require(not verify_webhook_signature(b"{}", "0" * 64, secret), "Rejected invalid digest.")
     _require(
@@ -97,11 +112,27 @@ def run_offline_v111_smoke() -> None:
         "verify_webhook_payload failed.",
     )
     parsed_single = parse_webhook_event(single_payload, secret, {"X-Mailjet-Signature": single_sig})
-    _require(parsed_single["event"] == "sent", "parse_webhook_event failed.")
+    typed_event = WebhookEvent.from_dict(parsed_single)
+    _require(typed_event.event == "sent" and typed_event.message_id == 42, "WebhookEvent.from_dict failed.")
 
     batch_payload = b'[{"event":"open","MessageID":1},{"event":"click","MessageID":2}]'
     parsed_batch = parse_webhook_batch(batch_payload)
     _require(len(parsed_batch) == 2, "parse_webhook_batch failed.")
+
+    try:
+        parse_webhook_event(single_payload, secret, {"X-Mailjet-Signature": "0" * 64})
+        raise RuntimeError("Expected WebhookVerificationError on invalid signature.")
+    except WebhookVerificationError:
+        # Expected: invalid HMAC signature is rejected fail-closed.
+        pass
+
+    try:
+        parse_webhook_event(b"x" * (MAX_WEBHOOK_PAYLOAD_BYTES + 1))
+        raise RuntimeError("Expected WebhookVerificationError on oversized payload.")
+    except WebhookVerificationError:
+        # Expected: oversized webhook payload (>5 MiB) is rejected.
+        pass
+
     print("[OK] MockMailjetClient & webhook helpers passed.")
 
 
@@ -323,8 +354,6 @@ def run_readme_tests() -> None:
 
     section("AsyncClient Smoke Check (Optional [async] Extra)")
     try:
-        import asyncio  # ruff: ignore[import-outside-top-level]
-
         from mailjet_rest import AsyncClient  # ruff: ignore[import-outside-top-level]
 
         async def _async_ping() -> None:

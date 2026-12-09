@@ -16,8 +16,8 @@
   `warn_unclosed` remains `False` by default for full `v1.10.0` backward compatibility. Pass `warn_unclosed=True` to `Client`, `AsyncClient`, or `Config` to attach a `weakref.finalize` guard that emits a `ResourceWarning` if a client is garbage-collected without exiting a context manager (`with` / `async with`) or calling `.close()` / `.aclose()`.
 - **Custom User-Agent Prefix (`user_agent`):**
   The default `User-Agent` remains `mailjet-apiv3-python/<version>`. Pass `user_agent="my-service/1.0"` to `Client`, `AsyncClient`, or `Config` to prepend a CRLF-validated application prefix (`"my-service/1.0 mailjet-apiv3-python/<version>"`).
-- **Custom `ssl_context` & CNSA 2.0 / PQC TLS Hardening:**
-  Pass a custom stdlib `ssl.SSLContext` (`ssl_context=...`) to `Client`, `AsyncClient`, or `Config`. `SecurityGuard.create_tls_context()` uses pure stdlib `ssl` and prioritizes ML-KEM hybrid and P-384+ key-exchange groups when supported by OpenSSL, with `MAILJET_TLS_STRICT_PQC=1` (or `allow_256bit_ecc=False`) available to disable standalone 256-bit curves.
+- **Custom `ssl_context`, Secret Redaction & CNSA 2.0 / PQC TLS Hardening:**
+  Pass a custom stdlib `ssl.SSLContext` (`ssl_context=...`) to `Client`, `AsyncClient`, or `Config` (`repr(config)` automatically masks sensitive proxy/credential fields). `SecurityGuard.create_tls_context()` uses pure stdlib `ssl` and prioritizes ML-KEM hybrid and P-384+ key-exchange groups when supported by OpenSSL, with `MAILJET_TLS_STRICT_PQC=1` (or `allow_256bit_ecc=False`) available to disable standalone 256-bit curves.
 
 ### 3. Stream-Rewind Retry Safety
 
@@ -26,15 +26,19 @@ When `files` contains seekable file-like streams, `Endpoint` and `AsyncEndpoint`
 ### 4. Webhook Verification & `MockMailjetClient` Parity
 
 - **One-Step Webhook Payload Helpers (`mailjet_rest.webhooks`):**
+  `verify_webhook_payload(payload, webhook_secret, headers=headers) -> bool` enforces HMAC-SHA256 verification, replay-window bounds, and `MAX_WEBHOOK_PAYLOAD_BYTES` (raising `WebhookVerificationError` on invalid/oversized payloads), while `parse_webhook_event()` and `parse_webhook_batch()` return typed `WebhookEvent` instances:
   ```python
-  from mailjet_rest import parse_webhook_batch, parse_webhook_event, verify_webhook_payload
-
-  events = verify_webhook_payload(
-      payload_bytes=raw_body,
-      signature_header=request_sig,
-      webhook_secret=signing_secret,
-      timestamp_unix=event_ts,
+  from mailjet_rest import (
+      MAX_WEBHOOK_PAYLOAD_BYTES,
+      WebhookEvent,
+      WebhookVerificationError,
+      parse_webhook_batch,
+      parse_webhook_event,
+      verify_webhook_payload,
   )
+
+  if verify_webhook_payload(raw_body, signing_secret, headers=request_headers):
+      events: list[WebhookEvent] = parse_webhook_batch(raw_body)
   ```
 - **Enhanced `MockMailjetClient` (`mailjet_rest.testing`):**
-  Supports response queues, route overrides, constructor parity (`user_agent`, `trust_env`, `warn_unclosed`, `ssl_context`), and both sync and async `.stream()` pagination.
+  Supports `queue_response()`, `set_route_response()`, `sent_requests`, `calls_for()`, `last_request()`, `assert_called_once()`, `reset()`, constructor parity (`user_agent`, `trust_env`, `warn_unclosed`, `ssl_context`), and both sync and async `.stream()` pagination.

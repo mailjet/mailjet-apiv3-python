@@ -1,12 +1,17 @@
-"""Examples for Mailjet Batch Sending and BatchJob endpoints."""
+"""Examples for Mailjet Batch Sending, BatchJob endpoints, and seekable stream-rewind retries."""
 
 from __future__ import annotations
 
+import io
+import logging
 import os
 from typing import Any
 
 from mailjet_rest import Client, Config, MockMailjetClient
+from mailjet_rest._httpx_compat import HAS_HTTPX2
+from mailjet_rest._json import HAS_ORJSON
 from mailjet_rest.errors import DoesNotExistError, MailjetApiError
+from mailjet_rest.utils.retry import TRANSIENT_STATUS_CODES, run_sync_with_retries
 
 
 def _get_client(*, dry_run: bool = False) -> Client:
@@ -49,8 +54,39 @@ def get_batch_job_csv_error(job_id: int, client: Client | MockMailjetClient | No
     return (client or _get_client()).batchjob_csverror.get(id=job_id)
 
 
+def upload_csv_stream_with_rewind(client: MockMailjetClient) -> Any:
+    """Demonstrate a seekable ``io.BytesIO`` stream upload that rewinds cleanly on transient retry.
+
+    Returns:
+        Any: Final response returned after retry rewind.
+    """
+    csv_stream = io.BytesIO(b"email,name\npassenger1@mailjet.com,Passenger 1\n")
+    client.queue_response(status_code=503, payload={"ErrorMessage": "Service Unavailable"})
+    client.queue_response(status_code=201, payload={"Count": 1, "Total": 1, "Data": [{"ID": 88}]})
+
+    def _send() -> Any:
+        payload_text = csv_stream.read().decode("utf-8")
+        return client.contactslist_csvdata.create(id=1, data=payload_text)
+
+    return run_sync_with_retries(
+        _send,
+        method="PUT",
+        url="https://api.mailjet.com/v3/DATA/contactslist/1/CSVData/text:csv",
+        raw_retries=1,
+        max_retries_limit=3,
+        allowed_methods=("PUT",),
+        transient_status_codes=TRANSIENT_STATUS_CODES,
+        max_delay=0.01,
+        data=csv_stream,
+        files=None,
+        retryable_errors=(OSError,),
+        log=logging.getLogger("mailjet_rest.batch_sample"),
+    )
+
+
 if __name__ == "__main__":
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
+        print(f"[offline mock] Capabilities: HAS_ORJSON={HAS_ORJSON}, HAS_HTTPX2={HAS_HTTPX2}")
         with MockMailjetClient() as mock_client:
             mock_client.set_route_response(
                 "batchjob",
@@ -62,6 +98,8 @@ if __name__ == "__main__":
             print(f"[offline mock] list_batch_jobs: {jobs.status_code}, job_id={job_id}")
             print(f"[offline mock] get_batch_job: {get_batch_job(job_id, client=mock_client).status_code}")
             print(f"[offline mock] send_batch_payload: {send_batch_payload(client=mock_client).status_code}")
+            rewind_res = upload_csv_stream_with_rewind(mock_client)
+            print(f"[offline mock] upload_csv_stream_with_rewind: {rewind_res.status_code}")
     else:
         with _get_client() as mailjet30:
             jobs = list_batch_jobs(limit=1, client=mailjet30)

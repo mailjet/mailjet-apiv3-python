@@ -1,15 +1,21 @@
-"""Modern v1.11.0 quickstart showcasing Config, TLS context, SendPayloadBuilder, and MockMailjetClient."""
+"""Modern v1.11.0 quickstart showcasing Config, TLS context, stream-rewind retries, and MockMailjetClient."""
 
 from __future__ import annotations
 
+import io
 import json
+import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from mailjet_rest import Config, MockMailjetClient
+from mailjet_rest._httpx_compat import HAS_HTTPX2
+from mailjet_rest._json import HAS_ORJSON
 from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder
 from mailjet_rest.utils.guardrails import SecurityGuard
+from mailjet_rest.utils.retry import TRANSIENT_STATUS_CODES, run_sync_with_retries
 
 
 def _load_edit_contact_data() -> object:
@@ -26,8 +32,40 @@ def _load_edit_contact_data() -> object:
     return edit_contact_data
 
 
+def run_stream_rewind_demo() -> None:
+    """Demonstrate seekable ``io.BytesIO`` stream upload and automatic rewind on retry."""
+    stream = io.BytesIO(b"email,first_name\npilot@mailjet.com,Pilot\n")
+    attempts: list[bytes] = []
+
+    with MockMailjetClient() as mock_client:
+        mock_client.queue_response(status_code=503, payload={"ErrorMessage": "Transient"})
+        mock_client.queue_response(status_code=200, payload={"Status": "success", "Data": [{"ID": 1}]})
+
+        def _send_once() -> Any:
+            chunk = stream.read()
+            attempts.append(chunk)
+            return mock_client.contactslist_csvdata.create(id=1, data=chunk.decode("utf-8"))
+
+        response = run_sync_with_retries(
+            _send_once,
+            method="PUT",
+            url="https://api.mailjet.com/v3/DATA/contactslist/1/CSVData/text:csv",
+            raw_retries=1,
+            max_retries_limit=3,
+            allowed_methods=("PUT",),
+            transient_status_codes=TRANSIENT_STATUS_CODES,
+            max_delay=0.01,
+            data=stream,
+            files=None,
+            retryable_errors=(OSError,),
+            log=logging.getLogger("mailjet_rest.sample"),
+        )
+        print(f"Stream-rewind retry status: {response.status_code}, attempts={len(attempts)}")
+
+
 def run_v111_quickstart() -> None:
-    """Demonstrate v1.11.0 Config, redacted repr, PQC-ready TLS context, builder, and MockMailjetClient."""
+    """Demonstrate v1.11.0 Config, optional extras status, TLS context, builder, and MockMailjetClient."""
+    print(f"Optional extras: HAS_ORJSON={HAS_ORJSON} ([speedups]), HAS_HTTPX2={HAS_HTTPX2} ([async])")
     tls_ctx = SecurityGuard.create_tls_context()
     config = Config(
         version="v3.1",
@@ -53,6 +91,8 @@ def run_v111_quickstart() -> None:
         resp = mock_client.send_v31.create(data=payload)
         print(f"Mock Send v3.1 status: {resp.status_code}")
         mock_client.assert_called_once("send_v31", "POST")
+
+    run_stream_rewind_demo()
 
 
 if __name__ == "__main__":

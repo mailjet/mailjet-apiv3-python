@@ -9,9 +9,12 @@ import time
 from typing import Any
 
 from mailjet_rest import (
+    MAX_WEBHOOK_PAYLOAD_BYTES,
     Client,
     Config,
     MockMailjetClient,
+    WebhookEvent,
+    WebhookVerificationError,
     parse_webhook_batch,
     parse_webhook_event,
     verify_webhook_payload,
@@ -65,12 +68,12 @@ def delete_webhook(webhook_id: int, client: Client | MockMailjetClient | None = 
 
 
 def verify_webhook_demo() -> bool:
-    """Demonstrate offline constant-time HMAC-SHA256 verification and event/batch parsing.
+    """Demonstrate offline HMAC-SHA256 verification, WebhookEvent, and error guards.
 
     Returns:
-        bool: ``True`` when signature, payload, single-event, and batch-event checks succeed.
+        bool: ``True`` when signature, payload, single/batch parsing, and guardrails succeed.
     """
-    payload = b'{"event":"open","MessageID":123456}'
+    payload = b'{"event":"open","time":1700000000,"MessageID":123456,"email":"pilot@mailjet.com"}'
     demo_secret = "demo_signing_key"  # pragma: allowlist secret
     sig = hmac.new(demo_secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
     now_ts = int(time.time())
@@ -87,6 +90,8 @@ def verify_webhook_demo() -> bool:
         demo_secret,
         headers={"X-Mailjet-Signature": sig},
     )
+    typed_event = WebhookEvent.from_dict(single_event)
+
     batch_payload = b'[{"event":"sent","MessageID":1},{"event":"click","MessageID":2}]'
     batch_sig = hmac.new(demo_secret.encode("utf-8"), batch_payload, hashlib.sha256).hexdigest()
     batch_events = parse_webhook_batch(
@@ -94,7 +99,29 @@ def verify_webhook_demo() -> bool:
         demo_secret,
         headers={"X-Mailjet-Signature": batch_sig},
     )
-    return valid and not expired and payload_ok and single_event.get("event") == "open" and len(batch_events) == 2
+
+    invalid_rejected = False
+    try:
+        parse_webhook_event(payload, demo_secret, headers={"X-Mailjet-Signature": "0" * 64})
+    except WebhookVerificationError:
+        invalid_rejected = True
+
+    oversized_rejected = False
+    try:
+        parse_webhook_event(b"x" * (MAX_WEBHOOK_PAYLOAD_BYTES + 1))
+    except WebhookVerificationError:
+        oversized_rejected = True
+
+    return (
+        valid
+        and not expired
+        and payload_ok
+        and typed_event.event == "open"
+        and typed_event.message_id == 123456
+        and len(batch_events) == 2
+        and invalid_rejected
+        and oversized_rejected
+    )
 
 
 if __name__ == "__main__":
