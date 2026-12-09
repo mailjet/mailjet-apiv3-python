@@ -118,7 +118,9 @@ _DRY_RUN_BODY: Final[bytes] = b'{"DryRun":true,"Count":0,"Total":0,"Data":[],"Me
 
 
 def _get_httpx2() -> Any:
-    if not _httpx2_cache and importlib.import_module is not _compat_get_httpx2.__globals__["importlib"].import_module:
+    compat_mod = sys.modules.get("mailjet_rest._httpx_compat")
+    compat_import = getattr(getattr(compat_mod, "importlib", importlib), "import_module", importlib.import_module)
+    if not _httpx2_cache and importlib.import_module is not compat_import:
         try:
             mod = importlib.import_module("httpx2")
         except ImportError:

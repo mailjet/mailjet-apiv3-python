@@ -6,7 +6,7 @@ import os
 import sys
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any, Final, Literal, TypeAlias, TypedDict
+from typing import Any, Final, Literal, Protocol, TypeAlias, TypedDict
 
 
 if sys.version_info >= (3, 11):
@@ -276,4 +276,14 @@ class V1TemplatePayload(TypedDict):
     IsTextPartGenerationEnabled: NotRequired[bool]
 
 
-PayloadType: TypeAlias = Mapping[str, Any] | dict[str, Any] | SendV31Payload | list[Any] | str | bytes | None
+class SupportsRead(Protocol):
+    """Structural protocol for readable stream request payloads."""
+
+    def read(self, *args: Any, **kwargs: Any) -> bytes | str:
+        """Read bytes or text from the stream."""
+        raise NotImplementedError
+
+
+PayloadType: TypeAlias = (
+    Mapping[str, Any] | dict[str, Any] | SendV31Payload | list[Any] | str | bytes | SupportsRead | None
+)
