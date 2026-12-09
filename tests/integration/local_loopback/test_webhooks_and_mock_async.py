@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from mailjet_rest import ApiRateLimitError, MailjetApiError, MockMailjetClient, ValidationError
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.testing import MockEndpoint, MockResponse, _MockStreamIterator
 from tests.integration.local_loopback._servers import (
     _WEBHOOK_SECRET,

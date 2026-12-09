@@ -49,7 +49,7 @@ def test_pre_commit_pip_audit_declares_sdk_runtime_and_optional_dependencies() -
     assert hook_match is not None
     hook_block = hook_match.group(0)
     assert "requests>=2.33.0" in hook_block
-    assert "httpx2>=2.0.0" in hook_block
+    assert "httpx2>=2.7.0" in hook_block
     assert "orjson>=3.10.0" in hook_block
 
 

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from mailjet_rest.builders import ChunkedStreamer
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import AsyncClient, Client
 from tests.regression.conftest import REPO_ROOT
 

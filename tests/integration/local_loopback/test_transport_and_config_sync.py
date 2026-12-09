@@ -7,7 +7,7 @@ import importlib
 import io
 import ssl
 import types
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Any, cast
@@ -29,7 +29,7 @@ from mailjet_rest import (
     TimeoutError as MailjetTimeoutError,
     ValidationError,
 )
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import BaseClient, _resolve_proxy_url, logging_handler, parse_response
 from mailjet_rest.endpoint import Endpoint
 from mailjet_rest.errors import (

@@ -18,7 +18,7 @@ from mailjet_rest import (
     MailjetAuthError,
     ValidationError,
 )
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.routes import ROUTE_MAP
 from tests.integration.conftest import load_openapi_manifest
 from tests.integration.contracts._server import (

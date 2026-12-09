@@ -19,7 +19,7 @@ from mailjet_rest import (
     MailjetAuthError,
     ValidationError,
 )
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.errors import MailjetNetworkError
 from mailjet_rest.routes import ROUTE_MAP
 from tests.integration.conftest import get_live_auth, has_live_credentials

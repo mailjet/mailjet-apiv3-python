@@ -14,7 +14,7 @@ import warnings
 import pytest
 from hypothesis import given, settings, strategies as st
 
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import AsyncClient
 from mailjet_rest.endpoint import AsyncEndpoint
 from mailjet_rest.errors import (

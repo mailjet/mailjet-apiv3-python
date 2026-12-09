@@ -20,7 +20,7 @@ from mailjet_rest import (
     verify_webhook_signature as lazy_verify,
 )
 from mailjet_rest.builders import ChunkedStreamer
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import AsyncClient, BaseClient, Client, Config, JitterRetry
 from mailjet_rest.endpoint import AsyncEndpoint
 from mailjet_rest.testing import MockMailjetClient

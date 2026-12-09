@@ -15,7 +15,7 @@ import pytest
 
 from mailjet_rest import MailjetAuthError
 from mailjet_rest.builders import MessageBuilder, TemplateContentBuilder
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import AsyncClient
 from mailjet_rest.endpoint import AsyncEndpoint
 from mailjet_rest.errors import DoesNotExistError, ValidationError

@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from mailjet_rest import AsyncClient, Client
+from mailjet_rest._httpx_compat import HAS_HTTPX2
 from mailjet_rest.utils.transport_security import create_tls_context
 
 
@@ -121,6 +122,7 @@ def test_sync_p384_loopback_tls_handshake_and_user_agent(
     assert str(recorded[0]["user_agent"]).startswith("p384-sync-test/1.0 mailjet-apiv3-python/")
 
 
+@pytest.mark.skipif(not HAS_HTTPX2, reason="httpx2 is not installed")
 def test_async_p384_loopback_tls_handshake_and_user_agent(
     p384_loopback_server: tuple[str, Path, list[dict[str, Any]]],
 ) -> None:

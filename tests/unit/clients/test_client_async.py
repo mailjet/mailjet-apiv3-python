@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import AsyncClient, Config, parse_response
 from mailjet_rest.endpoint import AsyncEndpoint
 from mailjet_rest.errors import (

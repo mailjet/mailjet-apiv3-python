@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mailjet_rest import Client, Config
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.routes import DEPRECATION_ADVISORY, ROUTE_MAP
 from tests.integration.conftest import REPO_ROOT, load_openapi_manifest
 from tests.integration.contracts._server import _extract_openapi_paths

@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-import httpx2
 import pytest
 import requests
 
 from mailjet_rest import AsyncClient, Client, Config
+from mailjet_rest._httpx_compat import HAS_HTTPX2, get_httpx2
 from mailjet_rest.errors import MailjetApiError
 from mailjet_rest.utils.transport_security import create_tls_context, validate_ssl_context
 
@@ -51,11 +51,13 @@ def test_user_agent_prefix_and_crlf_validation() -> None:
     with Client(auth=("pub", "priv"), user_agent="my-service/2.1") as client:
         assert client.session.headers["User-Agent"] == cfg.effective_user_agent
 
-    async def _check_async() -> None:
-        async with AsyncClient(auth=("pub", "priv"), user_agent="my-service/2.1") as aclient:
-            assert aclient.session.headers["User-Agent"] == cfg.effective_user_agent
+    if HAS_HTTPX2:
 
-    asyncio.run(_check_async())
+        async def _check_async() -> None:
+            async with AsyncClient(auth=("pub", "priv"), user_agent="my-service/2.1") as aclient:
+                assert aclient.session.headers["User-Agent"] == cfg.effective_user_agent
+
+        asyncio.run(_check_async())
 
     # Blank whitespace normalizes to None
     blank_cfg = Config(user_agent="   ")
@@ -111,16 +113,18 @@ def test_warn_unclosed_weakref_finalizer_sync_and_async_disarmed_on_close() -> N
         del unclosed_client
         gc.collect()
 
-    async def _check_async_closed() -> None:
-        async with AsyncClient(auth=("pub", "priv"), warn_unclosed=True) as closed_async:
-            _ = closed_async.session
+    if HAS_HTTPX2:
 
-    gc.collect()
-    with warnings.catch_warnings(record=True) as async_closed_warnings:
-        warnings.simplefilter("always", ResourceWarning)
-        asyncio.run(_check_async_closed())
+        async def _check_async_closed() -> None:
+            async with AsyncClient(auth=("pub", "priv"), warn_unclosed=True) as closed_async:
+                _ = closed_async.session
+
         gc.collect()
-    assert not [w for w in async_closed_warnings if issubclass(w.category, ResourceWarning)]
+        with warnings.catch_warnings(record=True) as async_closed_warnings:
+            warnings.simplefilter("always", ResourceWarning)
+            asyncio.run(_check_async_closed())
+            gc.collect()
+        assert not [w for w in async_closed_warnings if issubclass(w.category, ResourceWarning)]
 
 
 def test_custom_ssl_context_injection_and_validation() -> None:
@@ -129,11 +133,13 @@ def test_custom_ssl_context_injection_and_validation() -> None:
     with Client(auth=("pub", "priv"), ssl_context=custom_ctx) as client:
         assert client.config.ssl_context is custom_ctx
 
-    async def _check_async() -> None:
-        async with AsyncClient(auth=("pub", "priv"), ssl_context=custom_ctx) as aclient:
-            assert aclient.config.ssl_context is custom_ctx
+    if HAS_HTTPX2:
 
-    asyncio.run(_check_async())
+        async def _check_async() -> None:
+            async with AsyncClient(auth=("pub", "priv"), ssl_context=custom_ctx) as aclient:
+                assert aclient.config.ssl_context is custom_ctx
+
+        asyncio.run(_check_async())
 
     with pytest.raises(TypeError, match="SSLContext"):
         validate_ssl_context("not-a-context")  # type: ignore[arg-type]
@@ -205,8 +211,11 @@ def test_sync_stream_rewind_retry_vs_unseekable_no_retry(monkeypatch: pytest.Mon
     assert unseekable_calls == 1
 
 
+@pytest.mark.skipif(not HAS_HTTPX2, reason="httpx2 is not installed")
 def test_async_seekable_stream_rewinds_on_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     """AsyncClient rewinds seekable BytesIO streams across 503 retries."""
+    httpx2_mod = get_httpx2()
+    assert httpx2_mod is not None
 
     async def _run() -> None:
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
@@ -216,10 +225,10 @@ def test_async_seekable_stream_rewinds_on_retry(monkeypatch: pytest.MonkeyPatch)
         def _handler(request: Any) -> Any:
             sent_bodies.append(request.content)
             if len(sent_bodies) == 1:
-                return httpx2.Response(503, text="retry me", request=request)
-            return httpx2.Response(200, json={"OK": True}, request=request)
+                return httpx2_mod.Response(503, text="retry me", request=request)
+            return httpx2_mod.Response(200, json={"OK": True}, request=request)
 
-        transport = httpx2.MockTransport(_handler)
+        transport = httpx2_mod.MockTransport(_handler)
         async with AsyncClient(auth=("pub", "priv"), transport=transport, max_retries=1) as aclient:
             resp = await aclient.api_call(
                 "POST",
@@ -231,3 +240,117 @@ def test_async_seekable_stream_rewinds_on_retry(monkeypatch: pytest.MonkeyPatch)
         assert sent_bodies == [b"async-seekable-payload", b"async-seekable-payload"]
 
     asyncio.run(_run())
+
+
+def test_retry_has_unseekable_stream_and_run_sync_with_retries_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover edge cases in has_unseekable_stream and run_sync_with_retries."""
+    import logging
+
+    from mailjet_rest.utils.retry import has_unseekable_stream, run_sync_with_retries
+
+    monkeypatch.setattr("mailjet_rest.utils.retry.time.sleep", lambda _s: None)
+
+    closed_stream = io.BytesIO(b"abc")
+    closed_stream.close()
+    assert has_unseekable_stream(closed_stream, None) is True
+
+    class _NoSeekTell:
+        def read(self, _n: int = -1) -> bytes:
+            return b""
+
+    assert has_unseekable_stream(_NoSeekTell(), None) is True
+
+    class _BadTellBool:
+        def read(self, _n: int = -1) -> bytes:
+            return b""
+
+        def seek(self, _pos: int, _whence: int = 0) -> int:
+            return 0
+
+        def tell(self) -> bool:
+            return True
+
+    assert has_unseekable_stream(_BadTellBool(), None) is True
+
+    class _BadTellOSError:
+        def read(self, _n: int = -1) -> bytes:
+            return b""
+
+        def seek(self, _pos: int, _whence: int = 0) -> int:
+            return 0
+
+        def tell(self) -> int:
+            raise OSError("bad tell")
+
+    assert has_unseekable_stream(_BadTellOSError(), None) is True
+
+    log = logging.getLogger("mailjet_rest.test_retry")
+    for bad_retries in (-1, True):
+        with pytest.raises(ValueError, match="non-negative integer"):
+            run_sync_with_retries(
+                lambda: None,
+                method="GET",
+                url="https://api.mailjet.com/v3/REST/contact",
+                raw_retries=bad_retries,
+                max_retries_limit=3,
+                allowed_methods=("GET",),
+                transient_status_codes=frozenset({503}),
+                max_delay=1.0,
+                data=None,
+                files=None,
+                log=log,
+                retryable_errors=(RuntimeError,),
+            )
+
+    def _raise_key_error() -> Any:
+        raise KeyError("fatal")
+
+    with pytest.raises(KeyError, match="fatal"):
+        run_sync_with_retries(
+            _raise_key_error,
+            method="GET",
+            url="https://api.mailjet.com/v3/REST/contact",
+            raw_retries=1,
+            max_retries_limit=3,
+            allowed_methods=("GET",),
+            transient_status_codes=frozenset({503}),
+            max_delay=1.0,
+            data=None,
+            files=None,
+            log=log,
+            retryable_errors=(RuntimeError,),
+            non_retryable_errors=(KeyError,),
+        )
+
+    class _SimpleResp:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+            self.headers: dict[str, str] = {}
+
+    attempts = 0
+
+    def _flaky_send() -> _SimpleResp:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("transient")
+        if attempts == 2:
+            return _SimpleResp(503)
+        return _SimpleResp(200)
+
+    res = run_sync_with_retries(
+        _flaky_send,
+        method="GET",
+        url="https://api.mailjet.com/v3/REST/contact",
+        raw_retries=2,
+        max_retries_limit=3,
+        allowed_methods=("GET",),
+        transient_status_codes=frozenset({503}),
+        max_delay=1.0,
+        data=None,
+        files=None,
+        log=log,
+        retryable_errors=(RuntimeError,),
+    )
+    assert res.status_code == 200
+    assert attempts == 3

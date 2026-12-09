@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-import httpx2 as _httpx2
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import AsyncClient
 from mailjet_rest.errors import MailjetApiError
 from mailjet_rest.testing import MockMailjetClient, MockResponse
