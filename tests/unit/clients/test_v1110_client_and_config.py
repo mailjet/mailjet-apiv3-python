@@ -184,7 +184,7 @@ def test_sync_stream_rewind_retry_vs_unseekable_no_retry(monkeypatch: pytest.Mon
             resp = client.api_call(
                 "POST",
                 "https://api.mailjet.com/v3/DATA/batchjob/csverror/text:csv",
-                data=seekable_stream,  # type: ignore[arg-type]
+                data=seekable_stream,
                 headers={"Content-Type": "text/csv"},
             )
             assert resp.status_code == 200
@@ -204,7 +204,7 @@ def test_sync_stream_rewind_retry_vs_unseekable_no_retry(monkeypatch: pytest.Mon
                 client.api_call(
                     "POST",
                     "https://api.mailjet.com/v3/DATA/batchjob/csverror/text:csv",
-                    data=unseekable_stream,  # type: ignore[arg-type]
+                    data=unseekable_stream,
                     headers={"Content-Type": "text/csv"},
                 )
             assert exc_info.value.status_code == 503
@@ -233,7 +233,7 @@ def test_async_seekable_stream_rewinds_on_retry(monkeypatch: pytest.MonkeyPatch)
             resp = await aclient.api_call(
                 "POST",
                 "https://api.mailjet.com/v3/DATA/batchjob/csverror/text:csv",
-                data=stream,  # type: ignore[arg-type]
+                data=stream,
                 headers={"Content-Type": "text/csv"},
             )
             assert resp.status_code == 200

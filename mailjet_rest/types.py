@@ -48,6 +48,7 @@ __all__ = [
     "SendV31Payload",
     "SendV31RecipientResult",
     "SendV31Response",
+    "SupportsRead",
     "TemplateContentPayload",
     "TemplateContentType",
     "TimeoutType",
