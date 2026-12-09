@@ -103,6 +103,7 @@ linting = [
 
 tests = [
     "coverage>=7.16.2",
+    "cryptography",
     "httpx2>=2.7.0",
     "hypothesis",
     "pyfakefs",
