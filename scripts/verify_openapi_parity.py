@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # ruff: file-ignore[module-import-not-at-top-of-file]
 """Verify Mailjet SDK OpenAPI route parity, dry-run Client resolution, and SemVer invariants.
 

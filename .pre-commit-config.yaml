@@ -152,7 +152,7 @@ repos:
           - "pip>=26.2"
           - "requests>=2.33.0"
           - "typing-extensions>=4.7.1; python_version < '3.12'"
-          - "httpx2>=2.0.0"
+          - "httpx2>=2.7.0"
           - "orjson>=3.10.0"
 
   - repo: https://github.com/woodruffw/zizmor-pre-commit

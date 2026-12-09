@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Static AST hygiene & OpenSSF Scorecard Pinned-Dependencies gate.
 
 Scans ``mailjet_rest/``, ``scripts/``, and ``tests/`` for common CodeQL Python
@@ -166,6 +165,69 @@ def _check_unused_globals(
                     message=f"Unused module-level variable '{name}'",
                 ),
             )
+    return findings
+
+
+def _is_type_checking_test(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _import_lines_in(nodes: list[ast.stmt]) -> set[int]:
+    return {sub.lineno for stmt in nodes for sub in ast.walk(stmt) if isinstance(sub, (ast.Import, ast.ImportFrom))}
+
+
+def _collect_type_checking_lines(tree: ast.AST) -> set[int]:
+    skip_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.If, ast.Try)):
+            is_import_guard = (isinstance(node, ast.If) and _is_type_checking_test(node.test)) or (
+                isinstance(node, ast.Try)
+                and any(
+                    isinstance(h.type, ast.Name) and h.type.id in {"ImportError", "ModuleNotFoundError"}
+                    for h in node.handlers
+                )
+            )
+            if is_import_guard:
+                skip_lines.update(_import_lines_in(node.body))
+    return skip_lines
+
+
+def _check_unused_imports(
+    tree: ast.Module,
+    lines: list[str],
+    rel_path: str,
+) -> list[HygieneFinding]:
+    if Path(rel_path).name == "__init__.py":
+        return []
+    exports = _collect_all_exports(tree)
+    skip_lines = _collect_type_checking_lines(tree)
+    used_names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+    findings: list[HygieneFinding] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if node.lineno in skip_lines:
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            continue
+        line_text = lines[node.lineno - 1] if 0 < node.lineno <= len(lines) else ""
+        if "noqa" in line_text or "unused-import" in line_text or "F401" in line_text:
+            continue
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            bound = alias.asname or alias.name.split(".")[0]
+            if bound not in used_names and bound not in exports and not bound.startswith("_"):
+                findings.append(
+                    HygieneFinding(
+                        rule="py/unused-import",
+                        path=rel_path,
+                        line=node.lineno,
+                        message=f"Unused import '{bound}'",
+                    ),
+                )
     return findings
 
 
@@ -519,6 +581,7 @@ def scan_repository(
             continue
 
         findings.extend(_check_import_and_import_from(tree, rel_path))
+        findings.extend(_check_unused_imports(tree, lines, rel_path))
         findings.extend(_check_unused_globals(tree, rel_path))
         findings.extend(_check_empty_except(tree, lines, rel_path))
         findings.extend(_check_asserts_side_effect(tree, rel_path))

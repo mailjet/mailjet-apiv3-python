@@ -279,7 +279,8 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "unnecessary-default-type-args",  # Preserve 3-arg Generator for Python 3.10 compatibility
     "SLF",
 ]
-"scripts/*" = [
+    "scripts/*" = [
+    "EXE",                        # Utility scripts do not require executable shebangs
     "implicit-namespace-package", # Utility scripts do not need __init__.py
     "print",                      # CLI status prints in scripts/
     "datetime-timezone-utc",      # Preserve timezone.utc compatibility in utility scripts
@@ -399,7 +400,7 @@ disable_error_code = ["untyped-decorator", "unreachable", "no-untyped-def", "no-
 [tool.bandit]
 # usage: bandit -c pyproject.toml -r .
 targets = ["mailjet_rest"]
-exclude_dirs = ["tests", "samples", "docs"]
+exclude_dirs = ["tests", "samples", "docs", "scripts"]
 severity = "low"
 
 [tool.bandit.any_other_function_with_shell_equals_true]

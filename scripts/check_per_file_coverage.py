@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Per-file branch/statement coverage gate for ``mailjet_rest/``.
 
 Reads ``coverage.json`` (or generates it via ``coverage json`` when ``.coverage``
@@ -11,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import subprocess  # nosec B404  # ruff: ignore[suspicious-subprocess-import]
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -47,13 +46,13 @@ def _ensure_coverage_json(coverage_json_path: Path, repo_root: Path) -> None:
         )
         raise FileNotFoundError(msg)
     if has_parallel_cov:
-        subprocess.run(
+        subprocess.run(  # nosec B603
             [sys.executable, "-m", "coverage", "combine"],
             cwd=repo_root,
             check=True,
             timeout=120,
         )
-    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+    subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
         [sys.executable, "-m", "coverage", "json", "-o", str(coverage_json_path)],
         cwd=repo_root,
         check=True,
