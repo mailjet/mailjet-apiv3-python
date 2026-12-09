@@ -9,7 +9,8 @@ import pytest
 from hypothesis import settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
-from mailjet_rest.client import AsyncClient, _httpx2
+import httpx2 as _httpx2
+from mailjet_rest.client import AsyncClient
 from mailjet_rest.errors import MailjetApiError
 
 

@@ -28,7 +28,7 @@ from mailjet_rest import (
     ValidationError,
 )
 from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder
-from mailjet_rest.client import _httpx2
+import httpx2 as _httpx2
 
 
 class _RecordingMailjetHandler(http.server.BaseHTTPRequestHandler):

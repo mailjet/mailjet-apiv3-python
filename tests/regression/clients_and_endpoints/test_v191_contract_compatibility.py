@@ -15,7 +15,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from mailjet_rest.client import AsyncClient, Client, _httpx2
+import httpx2 as _httpx2
+from mailjet_rest.client import AsyncClient, Client
 from mailjet_rest.endpoint import AsyncEndpoint, Endpoint
 
 

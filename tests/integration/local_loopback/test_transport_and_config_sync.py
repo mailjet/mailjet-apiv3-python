@@ -7,7 +7,7 @@ import importlib
 import io
 import ssl
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Any, cast
@@ -29,7 +29,8 @@ from mailjet_rest import (
     TimeoutError as MailjetTimeoutError,
     ValidationError,
 )
-from mailjet_rest.client import BaseClient, _httpx2, _resolve_proxy_url, logging_handler, parse_response
+import httpx2 as _httpx2
+from mailjet_rest.client import BaseClient, _resolve_proxy_url, logging_handler, parse_response
 from mailjet_rest.endpoint import Endpoint
 from mailjet_rest.errors import (
     MAX_ERROR_BODY_CHARS,
@@ -417,11 +418,11 @@ def test_retry_helpers_http_date_and_stream_offsets() -> None:
     assert 0.0 <= jr_after_two.get_backoff_time() <= 2.0
 
     # parse_retry_after_http_date
-    future_hdr = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=5), usegmt=True)
+    future_hdr = format_datetime(datetime.now(UTC) + timedelta(seconds=5), usegmt=True)
     parsed_future = parse_retry_after_http_date(future_hdr, max_delay=60.0)
     assert parsed_future is not None and 0.0 < parsed_future <= 6.0
 
-    far_future_hdr = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=300), usegmt=True)
+    far_future_hdr = format_datetime(datetime.now(UTC) + timedelta(seconds=300), usegmt=True)
     assert parse_retry_after_http_date(far_future_hdr, max_delay=10.0) == 10.0
 
     # Naive HTTP-date (tzinfo is None) in the past -> clamped to 0.0

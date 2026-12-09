@@ -81,34 +81,33 @@ def test_stream_filter_strips_both_limit_casings() -> None:
 
 def test_stream_lazy_pagination(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that .stream() automatically paginates and yields individual records."""
-    client = Client(auth=("a", "b"))
+    with Client(auth=("a", "b")) as client:
+        call_count = 0
 
-    call_count = 0
+        def mock_paginated_response(**kwargs: Any) -> requests.Response:
+            nonlocal call_count
+            resp = requests.Response()
+            resp.status_code = 200
 
-    def mock_paginated_response(**kwargs: Any) -> requests.Response:
-        nonlocal call_count
-        resp = requests.Response()
-        resp.status_code = 200
+            if call_count == 0:
+                resp._content = b'{"Total": 3, "Data": [{"id": 1}, {"id": 2}]}'
+            elif call_count == 1:
+                resp._content = b'{"Total": 3, "Data": [{"id": 3}]}'
+            else:
+                resp._content = b'{"Total": 3, "Data": []}'
 
-        if call_count == 0:
-            resp._content = b'{"Total": 3, "Data": [{"id": 1}, {"id": 2}]}'
-        elif call_count == 1:
-            resp._content = b'{"Total": 3, "Data": [{"id": 3}]}'
-        else:
-            resp._content = b'{"Total": 3, "Data": []}'
+            call_count += 1
+            return resp
 
-        call_count += 1
-        return resp
+        monkeypatch.setattr(client.session, "request", mock_paginated_response)
 
-    monkeypatch.setattr(client.session, "request", mock_paginated_response)
+        items = list(client.contact.stream(chunk_size=2))
 
-    items = list(client.contact.stream(chunk_size=2))
-
-    assert len(items) == 3
-    assert items[0]["id"] == 1
-    assert items[2]["id"] == 3
-    # With early break optimization, it stops at the exact chunk boundary
-    assert call_count == 2
+        assert len(items) == 3
+        assert items[0]["id"] == 1
+        assert items[2]["id"] == 3
+        # With early break optimization, it stops at the exact chunk boundary
+        assert call_count == 2
 
 
 def test_stream_bool_negative_max_items_and_bad_json(monkeypatch: pytest.MonkeyPatch) -> None:

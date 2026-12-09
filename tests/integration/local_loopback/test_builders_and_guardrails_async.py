@@ -14,7 +14,7 @@ import pytest
 
 from mailjet_rest import AsyncClient, Config, ValidationError
 from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder, TemplateContentBuilder
-from mailjet_rest.client import _httpx2
+import httpx2 as _httpx2
 from tests.integration.local_loopback._servers import _IntegrationHTTPSServer, _ListHandler
 
 

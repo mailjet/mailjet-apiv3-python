@@ -24,11 +24,11 @@ def test_property_auth_coercion(auth_input: Any) -> None:
     with contextlib.suppress(ValueError, TypeError):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            client = Client(auth=auth_input, version="v3")
-        if isinstance(auth_input, tuple):
-            assert client.auth == (auth_input[0].strip(), auth_input[1].strip())
-        elif isinstance(auth_input, str):
-            assert "Authorization" in client.session.headers
+            with Client(auth=auth_input, version="v3") as client:
+                if isinstance(auth_input, tuple):
+                    assert client.auth == (auth_input[0].strip(), auth_input[1].strip())
+                elif isinstance(auth_input, str):
+                    assert "Authorization" in client.session.headers
 
 
 @settings(max_examples=300)

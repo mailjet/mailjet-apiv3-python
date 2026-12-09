@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mailjet_rest.client import _httpx2
+import httpx2 as _httpx2
 from mailjet_rest.errors import ValidationError
 from mailjet_rest.utils.filesystem_security import (
     _validate_zero_trust_path,

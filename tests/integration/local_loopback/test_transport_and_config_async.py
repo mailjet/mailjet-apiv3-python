@@ -25,7 +25,8 @@ from mailjet_rest import (
     TimeoutError as MailjetTimeoutError,
     ValidationError,
 )
-from mailjet_rest.client import BaseClient, _httpx2
+import httpx2 as _httpx2
+from mailjet_rest.client import BaseClient
 from mailjet_rest.endpoint import AsyncEndpoint
 from mailjet_rest.errors import MAX_ERROR_BODY_CHARS
 from mailjet_rest.utils.retry import run_async_with_retries

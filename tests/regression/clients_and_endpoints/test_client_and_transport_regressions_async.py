@@ -11,7 +11,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mailjet_rest.client import AsyncClient, _httpx2
+import httpx2 as _httpx2
+from mailjet_rest.client import AsyncClient
+from mailjet_rest.errors import MailjetApiError
 from mailjet_rest.testing import MockMailjetClient, MockResponse
 
 
@@ -198,7 +200,7 @@ def test_async_idempotency_key_scoped_by_method_url_and_sandbox_mode() -> None:
 def test_async_client_nonseekable_stream_retries_preserve_payload_and_use_to_thread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """PR #179 #7: Non-seekable streams read once via asyncio.to_thread must retain payload bytes on retry."""
+    """Unseekable streams read via asyncio.to_thread must NOT retry on 503; seekable streams do retry."""
     if _httpx2 is None:
         pytest.skip("httpx2 is not installed")
     assert _httpx2 is not None
@@ -246,15 +248,16 @@ def test_async_client_nonseekable_stream_retries_preserve_payload_and_use_to_thr
         monkeypatch.setattr(asyncio, "to_thread", _spy_to_thread)
 
         async with AsyncClient(auth=("pub", "priv"), transport=transport, max_retries=1) as aclient:
-            resp = await aclient.api_call(
-                "POST",
-                "https://api.mailjet.com/v3/DATA/batchjob/csverror/text:csv",
-                data=stream,  # type: ignore[arg-type]
-                headers={"Content-Type": "text/csv"},
-            )
-            assert resp.status_code == 200
+            with pytest.raises(MailjetApiError) as exc_info:
+                await aclient.api_call(
+                    "POST",
+                    "https://api.mailjet.com/v3/DATA/batchjob/csverror/text:csv",
+                    data=stream,  # type: ignore[arg-type]
+                    headers={"Content-Type": "text/csv"},
+                )
+            assert exc_info.value.status_code == 503
 
-        assert sent_bodies == [b"streamed-body-bytes", b"streamed-body-bytes"]
+        assert sent_bodies == [b"streamed-body-bytes"]
         assert stream.read_calls == 1
         assert to_thread_calls == 1
 

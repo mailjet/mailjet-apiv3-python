@@ -21,7 +21,7 @@ warnings.simplefilter("ignore")
 logging.disable(logging.CRITICAL)
 
 with atheris.instrument_imports(include=["mailjet_rest"]):
-    from mailjet_rest.client import _httpx2 as httpx2
+    import httpx2
     from mailjet_rest.utils.transport_security import (
         SecretAuth,
         SecureHTTPAdapter,

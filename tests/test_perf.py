@@ -92,14 +92,14 @@ def test_client_routing_speed(benchmark: Any) -> None:
 
 def test_request_cycle_performance(benchmark: Any, mocked_mailjet: responses.RequestsMock) -> None:
     """Measure the time from method call to response (with zero network delay)."""
-    client = Client(auth=("api", "key"))
     payload = {"Email": "perf@example.com", "Name": "Benchmark User"}
+    with Client(auth=("api", "key")) as client:
 
-    def send_request() -> Any:
-        return client.contact.create(data=payload)
+        def send_request() -> Any:
+            return client.contact.create(data=payload)
 
-    # Use pedantic mode for higher accuracy across multiple iterations
-    benchmark.pedantic(send_request, rounds=50, iterations=10)
+        # Use pedantic mode for higher accuracy across multiple iterations
+        benchmark.pedantic(send_request, rounds=50, iterations=10)
 
 
 # ------------------------------------------------------------------------
