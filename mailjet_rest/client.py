@@ -14,13 +14,19 @@ import sys
 import threading
 import uuid
 import warnings
+import weakref
 from collections.abc import Mapping
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any, ClassVar, Final, NoReturn, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Final, NoReturn, Self, TypeVar
 
 import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout as RequestsTimeout
 
+from mailjet_rest._httpx_compat import (
+    _httpx2_cache,
+    get_httpx2 as _compat_get_httpx2,
+    require_httpx2 as _compat_require_httpx2,
+)
 from mailjet_rest.config import Config
 from mailjet_rest.errors import (
     MAX_ERROR_DETAIL_CHARS,
@@ -50,8 +56,11 @@ from mailjet_rest.utils.retry import (
     TRANSIENT_STATUS_CODES,
     JitterRetry,
     compute_retry_delay,
+    has_unseekable_stream,
     reset_stream_pointers,
     run_async_with_retries,
+    run_sync_with_retries,
+    snapshot_stream_offsets,
 )
 from mailjet_rest.utils.telemetry import extract_telemetry, log_api_response
 from mailjet_rest.utils.transport_security import build_httpx2_transport, coerce_httpx2_timeout
@@ -74,11 +83,6 @@ if TYPE_CHECKING:
         RequestHeaders,
         TimeoutType,
     )
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 
 __all__ = [
@@ -111,25 +115,33 @@ if not any(isinstance(f, RedactingFilter) for f in logger.filters):
 _EndpointT = TypeVar("_EndpointT")
 _AVAILABLE_ENDPOINTS: Final[tuple[str, ...]] = tuple(sorted(ROUTE_MAP))
 _DRY_RUN_BODY: Final[bytes] = b'{"DryRun":true,"Count":0,"Total":0,"Data":[],"Messages":[]}'
-_httpx2_cache: list[Any] = []
 
 
 def _get_httpx2() -> Any:
-    if not _httpx2_cache:
+    if not _httpx2_cache and importlib.import_module is not _compat_get_httpx2.__globals__["importlib"].import_module:
         try:
             mod = importlib.import_module("httpx2")
         except ImportError:
             return None
         _httpx2_cache.append(mod)
-    return _httpx2_cache[0]
+        return mod
+    return _compat_get_httpx2()
 
 
 def _require_httpx2() -> Any:
-    mod = globals()["_httpx2"] if "_httpx2" in globals() else _get_httpx2()
-    if mod is None:
-        msg = "AsyncClient requires 'httpx2>=2.0.0'. Install with: pip install 'mailjet-rest[async]'"
-        raise ImportError(msg)
-    return mod
+    if "_httpx2" in globals():
+        mod = globals()["_httpx2"]
+        if mod is None:
+            msg = "AsyncClient requires 'httpx2>=2.0.0'. Install with: pip install 'mailjet-rest[async]'"
+            raise ImportError(msg)
+        return mod
+    return _compat_require_httpx2()
+
+
+def _emit_unclosed_warning(active_flag: list[bool], message: str) -> None:
+    """Emit ResourceWarning from weakref.finalize when the client is still active."""
+    if active_flag[0]:
+        warnings.warn(message, ResourceWarning, stacklevel=2)
 
 
 def _resolve_proxy_url(proxies: Any) -> str | None:
@@ -186,7 +198,17 @@ def __getattr__(name: str) -> Any:
 class BaseClient:
     """Shared configuration, TLS policy, request validation, telemetry, and error mapping."""
 
-    __slots__ = ("_closed", "_endpoint_cache", "_lock", "_session", "auth", "config")
+    __slots__ = (
+        "__weakref__",
+        "_closed",
+        "_endpoint_cache",
+        "_finalizer",
+        "_finalizer_active",
+        "_lock",
+        "_session",
+        "auth",
+        "config",
+    )
 
     _MUTATING_METHODS: ClassVar[frozenset[str]] = frozenset({"POST", "PUT", "DELETE"})
     _TRANSIENT_STATUS_CODES: ClassVar[frozenset[int]] = TRANSIENT_STATUS_CODES
@@ -197,15 +219,50 @@ class BaseClient:
     _RETRY_STRATEGY: ClassVar[JitterRetry] = DEFAULT_RETRY_STRATEGY
     _closed: bool
     _endpoint_cache: Any
+    _finalizer: Any
+    _finalizer_active: list[bool]
     _lock: threading.RLock
     _session: Any
     auth: str | SecretAuth | None
     config: Config
 
+    @staticmethod
+    def _resolve_client_config(
+        config: Config | None,
+        *,
+        user_agent: str | None,
+        warn_unclosed: bool | None,
+        ssl_context: Any | None,
+        kwargs: dict[str, Any],
+    ) -> Config:
+        if config is None:
+            if user_agent is not None:
+                kwargs["user_agent"] = user_agent
+            if warn_unclosed is not None:
+                kwargs["warn_unclosed"] = warn_unclosed
+            if ssl_context is not None:
+                kwargs["ssl_context"] = ssl_context
+            return Config(**kwargs)
+        if user_agent is not None or warn_unclosed is not None or ssl_context is not None:
+            resolved_cfg = copy.copy(config)
+            if user_agent is not None:
+                resolved_cfg.user_agent = user_agent
+            if warn_unclosed is not None:
+                resolved_cfg.warn_unclosed = warn_unclosed
+            if ssl_context is not None:
+                resolved_cfg.ssl_context = ssl_context
+            resolved_cfg.__post_init__()
+            return resolved_cfg
+        return config
+
     def __init__(
         self,
         auth: AuthCredentials = None,
         config: Config | None = None,
+        *,
+        user_agent: str | None = None,
+        warn_unclosed: bool | None = None,
+        ssl_context: Any | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize client configuration, TLS verification, and API credentials."""
@@ -219,8 +276,16 @@ class BaseClient:
             )
 
         self._init_runtime_state()
-        self.config = Config(**kwargs) if config is None else config
+        self.config = self._resolve_client_config(
+            config,
+            user_agent=user_agent,
+            warn_unclosed=warn_unclosed,
+            ssl_context=ssl_context,
+            kwargs=kwargs,
+        )
         SecurityGuard.resolve_tls_verify(self.config.verify)
+        if self.config.ssl_context is not None:
+            SecurityGuard.validate_ssl_context(self.config.ssl_context)
         self.auth = SecurityGuard.validate_and_coerce_auth(auth)
 
         if getattr(self.config, "enable_security_audit", False):
@@ -240,6 +305,27 @@ class BaseClient:
         self._closed = False
         self._session: Any = None
         self._endpoint_cache: Any = {}
+        self._finalizer_active = [False]
+        self._finalizer = None
+
+    def _arm_finalizer(self, message: str) -> None:
+        """Register weakref.finalize to emit ResourceWarning if garbage-collected unclosed."""
+        if self._finalizer is not None and self._finalizer.alive:
+            return
+        self._finalizer_active = [True]
+        self._finalizer = weakref.finalize(
+            self,
+            _emit_unclosed_warning,
+            self._finalizer_active,
+            message,
+        )
+
+    def _disarm_finalizer(self) -> None:
+        """Disarm any active weakref.finalize when the client session is closed."""
+        self._finalizer_active[0] = False
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
 
     @classmethod
     def _create_uninitialized(cls) -> Self:
@@ -322,6 +408,7 @@ class BaseClient:
     def _detach_session_for_close(self) -> Any:
         with self._lock:
             self._closed = True
+            self._disarm_finalizer()
             session = self._session
             self._session = None
         if session is not None:
@@ -354,7 +441,7 @@ class BaseClient:
             return resolved
 
     def _base_headers(self) -> dict[str, str]:
-        headers = {"User-Agent": self.config.user_agent}
+        headers = {"User-Agent": self.config.effective_user_agent}
         if isinstance(self.auth, str):
             headers["Authorization"] = f"Bearer {self.auth}"
         return headers
@@ -378,10 +465,6 @@ class BaseClient:
         else:
             msg = "Unclosed Mailjet Client session; call client.close() or use a context manager."
         warnings.warn(msg, ResourceWarning, stacklevel=3)
-
-    def __del__(self) -> None:
-        """Emit an opt-in ResourceWarning when an opened session was not closed."""
-        self._warn_if_unclosed()
 
     @classmethod
     def _compute_retry_delay(cls, attempt: int, retry_after_header: str | None = None) -> float:
@@ -563,6 +646,7 @@ class Client(BaseClient):
         )
         adapter = SecureHTTPAdapter(
             ca_bundle=ca_bundle,
+            ssl_context=self.config.ssl_context,
             pool_connections=self.config.pool_connections,
             pool_maxsize=self.config.pool_maxsize,
             max_retries=retry_strategy,
@@ -587,6 +671,10 @@ class Client(BaseClient):
                     self._session = closed_session
                 else:
                     self._session = self._build_session()
+                    if self.config.warn_unclosed:
+                        self._arm_finalizer(
+                            "Unclosed Mailjet Client session; call client.close() or use a context manager."
+                        )
             return self._session
 
     @session.setter
@@ -650,19 +738,43 @@ class Client(BaseClient):
         timeout: Any,
         **kwargs: Any,
     ) -> requests.Response:
-        req_verify, clean_headers, is_json, normalized_data, _ = self._normalize_request_parts(headers, data, kwargs)
-        response = self.session.request(
-            method=method,
-            url=url,
-            headers=clean_headers,
-            json=normalized_data if is_json else None,
-            data=None if is_json else normalized_data,
-            params=params,
-            timeout=timeout,
-            verify=req_verify,
-            allow_redirects=False,
-            **kwargs,
+        req_verify, clean_headers, is_json, normalized_data, files = self._normalize_request_parts(
+            headers, data, kwargs
         )
+
+        def _send() -> requests.Response:
+            return self.session.request(
+                method=method,
+                url=url,
+                headers=clean_headers,
+                json=normalized_data if is_json else None,
+                data=None if is_json else normalized_data,
+                params=params,
+                timeout=timeout,
+                verify=req_verify,
+                allow_redirects=False,
+                **kwargs,
+            )
+
+        unseekable = has_unseekable_stream(None if is_json else normalized_data, files)
+        initial_offsets = snapshot_stream_offsets(None if is_json else normalized_data, files)
+        if unseekable or initial_offsets:
+            response: requests.Response = run_sync_with_retries(
+                _send,
+                method=str(method).upper(),
+                url=url,
+                raw_retries=self.config.max_retries,
+                max_retries_limit=Config.MAX_RETRIES_LIMIT,
+                allowed_methods=self._RETRY_ALLOWED_METHODS,
+                transient_status_codes=self._TRANSIENT_STATUS_CODES,
+                max_delay=self._MAX_RETRY_DELAY,
+                data=None if is_json else normalized_data,
+                files=files,
+                log=logger,
+                retryable_errors=(RequestsTimeout, RequestsConnectionError),
+            )
+        else:
+            response = _send()
         self._check_unexpected_redirect(url, response)
         return response
 
@@ -749,7 +861,7 @@ class AsyncClient(BaseClient):
         transport: httpx2.AsyncBaseTransport | None = None,
         **kwargs: Any,
     ) -> None:
-        """Initialize the asynchronous client (requires optional ``httpx2>=2.0.0``)."""
+        """Initialize the asynchronous client (requires optional ``httpx2>=2.7.0``)."""
         _require_httpx2()
         super().__init__(auth=auth, config=config, **kwargs)
         self._custom_transport = transport
@@ -790,6 +902,7 @@ class AsyncClient(BaseClient):
             pool_maxsize=self.config.pool_maxsize,
             proxy=proxy,
             cert=cert,
+            ssl_context=self.config.ssl_context,
         )
 
     def _build_session(self) -> httpx2.AsyncClient:
@@ -838,6 +951,10 @@ class AsyncClient(BaseClient):
                 return self._session
             if self._session is None or getattr(self._session, "is_closed", False):
                 self._session = self._build_session()
+                if self.config.warn_unclosed:
+                    self._arm_finalizer(
+                        "Unclosed Mailjet AsyncClient session; call await client.aclose() or use 'async with'."
+                    )
             return self._session
 
     @session.setter
@@ -956,7 +1073,7 @@ class AsyncClient(BaseClient):
         headers: dict[str, Any],
         data: Any,
         params: Mapping[str, Any] | None,
-        timeout: Any,
+        timeout: Any,  # ruff: ignore[async-function-with-timeout]
         **kwargs: Any,
     ) -> httpx2.Response:
         httpx2_mod = _require_httpx2()
@@ -971,6 +1088,7 @@ class AsyncClient(BaseClient):
             httpx2_mod, method, url, headers, data, params, timeout, kwargs
         )
         isolated = req_verify != default_verify or proxies is not None or cert is not None
+        unseekable = has_unseekable_stream(data if "content" in req_kwargs else None, files)
         stream_reader = getattr(data, "read", None) if "content" in req_kwargs else None
         if callable(stream_reader):
             import asyncio  # ruff: ignore[import-outside-top-level]
@@ -990,7 +1108,7 @@ class AsyncClient(BaseClient):
             httpx2_mod,
             method=str(method).upper(),
             url=url,
-            raw_retries=self.config.max_retries,
+            raw_retries=0 if unseekable else self.config.max_retries,
             max_retries_limit=Config.MAX_RETRIES_LIMIT,
             allowed_methods=self._RETRY_ALLOWED_METHODS,
             transient_status_codes=self._TRANSIENT_STATUS_CODES,
@@ -1009,7 +1127,7 @@ class AsyncClient(BaseClient):
         filters: QueryFilters | None = None,
         data: PayloadType = None,
         headers: HeadersMapping | None = None,
-        timeout: TimeoutType = None,
+        timeout: TimeoutType = None,  # ruff: ignore[async-function-with-timeout]
         **kwargs: Any,
     ) -> httpx2.Response:
         """Execute an authenticated asynchronous API call with SSRF and idempotency guards.
@@ -1065,7 +1183,7 @@ class AsyncClient(BaseClient):
             self._record_success_telemetry(method, url, response, data, req_headers)
             return response
 
-    async def ping(self, timeout: TimeoutType = None) -> bool:
+    async def ping(self, timeout: TimeoutType = None) -> bool:  # ruff: ignore[async-function-with-timeout]
         """Verify Mailjet API reachability and credentials asynchronously.
 
         Returns:
