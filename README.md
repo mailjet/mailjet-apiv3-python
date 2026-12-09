@@ -5,7 +5,7 @@
 [![PyPI Version](https://img.shields.io/pypi/v/mailjet-rest.svg?logo=pypi&logoColor=white)](https://pypi.org/project/mailjet-rest/)
 [![GitHub Release](https://img.shields.io/github/v/release/mailjet/mailjet-apiv3-python.svg?logo=github)](https://github.com/mailjet/mailjet-apiv3-python/releases)
 [![CI](https://github.com/mailjet/mailjet-apiv3-python/actions/workflows/commit_checks.yaml/badge.svg)](https://github.com/mailjet/mailjet-apiv3-python/actions/workflows/commit_checks.yaml)
-[![Python Versions](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue.svg?logo=python&logoColor=white)](#compatibility)
+[![Python Versions](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue.svg?logo=python&logoColor=white)](#compatibility)
 [![License](https://img.shields.io/github/license/mailjet/mailjet-apiv3-python.svg)](#license)
 [![PyPI Downloads](https://img.shields.io/pypi/dm/mailjet-rest.svg?logo=pypi&logoColor=white)](https://pypistats.org/packages/mailjet-rest)
 [![GitHub Stars](https://img.shields.io/github/stars/mailjet/mailjet-apiv3-python.svg?logo=github)](https://github.com/mailjet/mailjet-apiv3-python/stargazers)
@@ -82,16 +82,16 @@ Check out all the resources and Python code examples in the official [Mailjet Do
 
 This library `mailjet-rest` officially supports the following Python versions and platforms (continuously verified in CI across `x86_64` and native `ARM64` / `aarch64`):
 
-- **Python:** `>= 3.10` (`3.10` - `3.15`)
+- **Python:** `>= 3.11` (`3.11` - `3.15`, including free-threaded `3.14t` for base sync installs)
 - **Platforms & Architectures:** Linux (`x86_64`, `aarch64`), macOS (`arm64` Apple Silicon), and Windows (`x86_64` and native `win-arm64` / `windows-11-arm`)
 
-> **Upcoming Python 3.10 End-of-Support Notice:** Because Python 3.10 reaches upstream End-of-Life (EOL) on October 31, 2026, `v1.10.x` is the final minor release series with `requires-python = ">=3.10"`. Support for Python 3.10 will be dropped in **`v1.11.0`** (`requires-python = ">=3.11"`).
+See [MIGRATION.md](https://github.com/mailjet/mailjet-apiv3-python/blob/master/MIGRATION.md) when upgrading from `v1.10.x` to `v1.11.0`.
 
 ## Requirements
 
 - **Build backend:** `setuptools`, `wheel`, `setuptools-scm`
 - **Runtime:** `requests >=2.33.0`
-- **Optional async (`mailjet-rest[async]`):** `httpx2 >=2.0.0`
+- **Optional async (`mailjet-rest[async]`):** `httpx2 >=2.7.0`
 - **Optional speedups (`mailjet-rest[speedups]`):** `orjson >=3.10.0` (fast canonical JSON idempotency fingerprinting)
 
 ### Test dependencies
@@ -110,7 +110,7 @@ python -m venv venv
 source venv/bin/activate
 pip install mailjet-rest
 
-# Optional async support (AsyncClient / AsyncEndpoint backed by httpx2>=2.0.0)
+# Optional async support (AsyncClient / AsyncEndpoint backed by httpx2>=2.7.0)
 pip install "mailjet-rest[async]"
 
 # Optional canonical JSON speedup (orjson>=3.10.0)
@@ -221,7 +221,7 @@ with Client(auth=(api_key, api_secret), version="v3.1") as mailjet:
 
 ### Async Quick Start (`mailjet-rest[async]`)
 
-For `asyncio` workloads, install `pip install "mailjet-rest[async]"` (`httpx2>=2.0.0`) and use `AsyncClient` with `async with`:
+For `asyncio` workloads, install `pip install "mailjet-rest[async]"` (`httpx2>=2.7.0`) and use `AsyncClient` with `async with`:
 
 ```python
 import asyncio
@@ -282,12 +282,25 @@ cfg = Config(
     pool_maxsize=100,
     verify=True,  # or path to a custom CA bundle file
     trust_env=False,  # set True to honor ambient HTTPS_PROXY / REQUESTS_CA_BUNDLE / ~/.netrc
+    user_agent="billing-service/1.0",  # CRLF-validated application User-Agent prefix
     warn_unclosed=False,  # opt-in ResourceWarning on unclosed Client/AsyncClient
 )
 
 with Client(auth=(api_key, api_secret), config=cfg) as mailjet:
     # Override timeout for a single, heavy request
     result = mailjet.contact.get(timeout=60)
+```
+
+For environments requiring custom TLS parameters, inject a stdlib `ssl.SSLContext` (or `SecurityGuard.create_tls_context(...)`) directly:
+
+```python
+import ssl
+from mailjet_rest import Client
+from mailjet_rest.utils.guardrails import SecurityGuard
+
+ctx: ssl.SSLContext = SecurityGuard.create_tls_context(allow_256bit_ecc=False)
+with Client(auth=(api_key, api_secret), ssl_context=ctx) as mailjet:
+    result = mailjet.contact.get()
 ```
 
 #### API Versioning
@@ -947,16 +960,32 @@ When calling retired Mailjet endpoints, the SDK executes the request but emits a
 
 ## Testing & Webhook Verification
 
-Eliminate HTTP mocking boilerplate in unit tests using `MockMailjetClient` (note: because `Client` and `AsyncClient` use strict `__slots__`, patch methods at the class level via `unittest.mock.patch.object(Client, "api_call", ...)` rather than assigning `client.api_call = ...` on an instance), and validate inbound webhook callbacks in constant time with replay-window enforcement:
+Eliminate HTTP mocking boilerplate in unit tests using `MockMailjetClient` (supporting response queues, route overrides, and sync/async `.stream()`; note that because `Client` and `AsyncClient` use strict `__slots__`, patch methods at the class level via `unittest.mock.patch.object(Client, "api_call", ...)` rather than assigning `client.api_call = ...` on an instance), and verify + parse inbound webhook callbacks in one step:
 
 ```python
-from mailjet_rest import MockMailjetClient, verify_webhook_signature
+from mailjet_rest import (
+    MockMailjetClient,
+    MockResponse,
+    verify_webhook_payload,
+    verify_webhook_signature,
+)
 
 with MockMailjetClient() as mock_client:
+    mock_client.queue_response(MockResponse(200, {"Messages": [{"Status": "success"}]}))
     res = mock_client.send_v31.create(data={"Messages": [{"Subject": "Hi"}]})
     assert res.status_code == 200
     assert len(mock_client.sent_requests) == 1
 
+# 1. Verify HMAC signature + replay window + parse JSON event(s) in one call
+events = verify_webhook_payload(
+    payload_bytes=raw_body,
+    signature_header=request_sig,
+    webhook_secret=signing_secret,
+    timestamp_unix=event_ts,
+    max_age_seconds=300,
+)
+
+# 2. Or verify the raw signature only
 is_valid = verify_webhook_signature(
     payload_bytes=raw_body,
     signature_header=request_sig,

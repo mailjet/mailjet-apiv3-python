@@ -9,6 +9,25 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
+### Added
+
+- **Custom `user_agent` & `ssl_context` Injection:** Added CRLF-validated `user_agent` prefix support (prepending to `mailjet-apiv3-python/<version>`) and custom stdlib `ssl.SSLContext` injection across `Config`, `Client`, and `AsyncClient`.
+- **Centralized JSON & Async Compatibility Helpers (`mailjet_rest._json`, `mailjet_rest._httpx_compat`):** Added `mailjet_rest._json` with automatic `orjson >= 3.10.0` acceleration (`[speedups]`) and transparent standard library `json` fallback for edge-case payloads, plus `mailjet_rest._httpx_compat` (`HAS_HTTPX2`, `get_httpx2()`, `require_httpx2()`) for optional `httpx2 >= 2.7.0` (`[async]`) runtime capability checks.
+- **Webhook Payload & Batch Helpers (`mailjet_rest.webhooks`):** Added `verify_webhook_payload()`, `parse_webhook_event()`, and `parse_webhook_batch()` (lazily exported from `mailjet_rest`), plus enhanced `MockMailjetClient` with response queues, route overrides, constructor parity, and sync/async `.stream()` support.
+- **CI Hygiene, Coverage & Parity Gates:** Added `scripts/check_per_file_coverage.py`, `scripts/check_codeql_hygiene.py`, `scripts/verify_openapi_parity.py`, `MIGRATION.md`, and a free-threaded Python `3.14t` CI job in `.github/workflows/commit_checks.yaml`.
+
+### Changed
+
+- **Python 3.11+ Minimum Requirement (`requires-python = ">=3.11"`):** Dropped Python 3.10 support as scheduled in `v1.10.0` (the sole compatibility floor change in `v1.11.0`, with zero breaking runtime API changes), updated PyPI classifiers (`3.11`–`3.15`, `Development Status :: 5 - Production/Stable`), updated `ruff` / `mypy` targets to `py311`, bumped `[async]` minimum to `httpx2>=2.7.0`, and moved `orjson >=3.10.0` alongside `httpx2 >=2.7.0` into `conda.recipe/meta.yaml` `run_constrained`.
+- **Opt-In Unclosed-Client Leak Guard (`warn_unclosed=False` default):** Preserved `warn_unclosed=False` as the default for full `v1.10.0` backward compatibility while backing `warn_unclosed=True` with a cycle-free `weakref.finalize` `ResourceWarning` guard.
+- **Config Secret Redaction (`Config.__repr__`):** Masked sensitive proxy/credential fields in `Config.__repr__()`.
+- **Stream-Rewind Retry Safety:** `Endpoint` and `AsyncEndpoint` now snapshot seekable file-like stream offsets before the first attempt and rewind before retries, skipping retries for unseekable streams.
+
+### Security
+
+- **CNSA 2.0 / Post-Quantum TLS Group Prioritization:** Updated `SecurityGuard.create_tls_context()` to prioritize ML-KEM hybrid and P-384+ key-exchange groups when supported by OpenSSL, with `MAILJET_TLS_STRICT_PQC=1` / `allow_256bit_ecc=False` strict mode.
+- **Immutable GitHub Release SBOM Staging:** Added `stage-github-release` draft SBOM staging on `v*` tag pushes in `.github/workflows/publish.yml` and made `publish` promote drafts while gracefully skipping SBOM uploads on immutable or already-attached releases.
+
 ## [1.10.0] - 2026-11-23
 
 ### Added
