@@ -156,6 +156,7 @@ def test_pyproject_mutmut_only_mutate_and_shell_scripts() -> None:
     bash_bin = shutil.which("bash")
     if bash_bin is None:
         pytest.skip("bash not available on this platform")
+    assert bash_bin is not None
     for script_rel in ("manage.sh", "scripts/run_fuzz_campaign.sh"):
         proc = subprocess.run(
             [bash_bin, "-n", str(REPO_ROOT / script_rel)], capture_output=True, text=True, check=False
