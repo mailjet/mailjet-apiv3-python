@@ -921,7 +921,9 @@ To upload physical files, use the `data_images` resource and delete the default 
 import base64
 
 # Base64 encoded image data (1x1 transparent PNG)
-b64_string = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+b64_string = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
 image_bytes = base64.b64decode(b64_string)
 
 # The Image upload requires a JSON metadata part (with a Status) and the physical file part
