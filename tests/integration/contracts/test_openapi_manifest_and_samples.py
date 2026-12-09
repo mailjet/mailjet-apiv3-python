@@ -181,6 +181,7 @@ def test_samples_public_helpers_against_loopback_contract(
         monkeypatch.setenv("MJ_APIKEY_PUBLIC", "pub")
         monkeypatch.setenv("MJ_APIKEY_PRIVATE", "priv")
         monkeypatch.setattr("mailjet_rest.Config", _loopback_config)
+        monkeypatch.setattr(async_client_sample, "Config", _loopback_config)
 
         server.clear_recorded()
         asyncio.run(async_client_sample.main())

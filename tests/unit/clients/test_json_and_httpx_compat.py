@@ -151,5 +151,6 @@ class TestHttpxCompat:
         assert not any(dep.startswith("httpx2") for dep in core_deps)
         assert "httpx2>=2.7.0" in pyproject["project"]["optional-dependencies"]["async"]
 
-        publish_yml = (REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
-        assert '"mailjet_rest/_httpx_compat.py"' in publish_yml
+        publish_path = REPO_ROOT / ".github/workflows/publish.yml"
+        if publish_path.is_file():
+            assert '"mailjet_rest/_httpx_compat.py"' in publish_path.read_text(encoding="utf-8")

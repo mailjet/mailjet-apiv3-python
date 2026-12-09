@@ -30,7 +30,8 @@ from mailjet_rest import (
     ValidationError,
 )
 from mailjet_rest.client import _httpx2
-from mailjet_rest.client import BaseClient, _resolve_proxy_url, logging_handler, parse_response
+from mailjet_rest.client import BaseClient, logging_handler, parse_response
+from mailjet_rest.client import _resolve_proxy_url  # type: ignore[attr-defined]
 from mailjet_rest.endpoint import Endpoint
 from mailjet_rest.errors import (
     MAX_ERROR_BODY_CHARS,

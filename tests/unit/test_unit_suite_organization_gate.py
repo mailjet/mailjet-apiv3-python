@@ -95,6 +95,9 @@ def test_pyproject_mutmut_ignore_paths_exist() -> None:
     mutmut_section = re.search(r"\[tool\.mutmut\]\n(.*?)(?=\n\[|\Z)", pyproject_text, flags=re.DOTALL)
     assert mutmut_section is not None
     ignored_paths = re.findall(r"--ignore=(tests/[^\s\"']+)", mutmut_section.group(1))
-    assert "tests/unit/packaging_and_fuzz/test_stubs.py" in ignored_paths
+    assert (
+        "tests/unit/packaging_and_fuzz" in ignored_paths
+        or "tests/unit/packaging_and_fuzz/test_stubs.py" in ignored_paths
+    )
     for rel_path in ignored_paths:
-        assert (REPO_ROOT / rel_path).is_file(), f"Stale mutmut ignore path in pyproject.toml: {rel_path}"
+        assert (REPO_ROOT / rel_path).exists(), f"Stale mutmut ignore path in pyproject.toml: {rel_path}"
