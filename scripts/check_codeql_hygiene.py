@@ -18,7 +18,7 @@ from typing import Final
 
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
-DEFAULT_SCAN_DIRS: Final[tuple[str, ...]] = ("mailjet_rest", "scripts", "tests")
+DEFAULT_SCAN_DIRS: Final[tuple[str, ...]] = ("mailjet_rest", "scripts", "tests", "samples")
 _ALLOWED_UNUSED_GLOBALS: Final[frozenset[str]] = frozenset({"__all__", "pytestmark", "_"})
 _TERMINAL_STMTS: Final[tuple[type[ast.AST], ...]] = (
     ast.Return,
@@ -607,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
         "--dirs",
         nargs="+",
         default=list(DEFAULT_SCAN_DIRS),
-        help="Directories relative to repo root to scan (default: mailjet_rest scripts tests).",
+        help="Directories relative to repo root to scan (default: mailjet_rest scripts tests samples).",
     )
     parser.add_argument(
         "--json",

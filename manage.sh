@@ -73,6 +73,12 @@ lint() {
     info "Checking tracked .pyi stub synchronization..."
     python "${SCRIPTS_DIR}/check_stubs.py" --check
 
+    info "Checking CodeQL AST hygiene & pinned dependencies..."
+    python "${SCRIPTS_DIR}/check_codeql_hygiene.py"
+
+    info "Verifying OpenAPI route parity..."
+    python "${SCRIPTS_DIR}/verify_openapi_parity.py" --allow-missing-specs
+
     info "Running Bandit security scan..."
     bandit -c pyproject.toml -r "${SRC_DIR}"
 
@@ -254,6 +260,9 @@ fuzz_all() {
 
         local fuzzer_name
         fuzzer_name="$(basename -- "${fuzzer}" .py)"
+        if [[ -n "${FUZZ_FILTER:-}" && ! "${fuzzer_name}" =~ ${FUZZ_FILTER} ]]; then
+            continue
+        fi
 
         local fuzzer_work_dir="${root_dir}/${log_dir}/${fuzzer_name}"
         local fuzzer_corpus="${root_dir}/${corpus_dir}/${fuzzer_name}"
@@ -309,6 +318,21 @@ mutation() {
     else
         mutmut "$@"
     fi
+}
+
+harvest_dict() {
+    info "Harvesting fuzzer dictionary tokens..."
+    python "${SCRIPTS_DIR}/harvest_fuzzer_dict.py" --sync-routes --write "$@"
+}
+
+mutation_gate() {
+    info "Running mutation testing gate (mutmut)..."
+    python "${SCRIPTS_DIR}/run_mutmut_gate.py" --clean "$@"
+}
+
+fuzz_campaign() {
+    info "Running stepped max_len fuzzing campaign..."
+    bash "${SCRIPTS_DIR}/run_fuzz_campaign.sh" "$@"
 }
 
 # ==============================================================================
@@ -413,7 +437,10 @@ help() {
     echo ""
     echo -e "${YELLOW}Security & Fuzzing:${NC}"
     echo "  fuzz_all             - Run all fuzz tests (duration_s [libfuzzer flags])"
+    echo "  fuzz_campaign        - Run stepped max_len fuzzing campaign with dict harvesting"
+    echo "  harvest_dict         - Harvest and sync tokens into tests/fuzz/fuzzer.dict"
     echo "  mutation             - Run local mutation testing via mutmut ([subcommand/args])"
+    echo "  mutation_gate        - Run mutmut gate with automatic artifact cleanup"
     echo "  audit_deps           - Run pip-audit and osv-scanner (fail closed)"
     echo ""
     echo -e "${YELLOW}Performance & Release:${NC}"
@@ -434,7 +461,7 @@ COMMAND="$1"
 shift
 
 case "${COMMAND}" in
-    env_setup|format|lint|test_all|test_unit|test_integration|test_cov|test_no_warnings|test_strict_warnings|test_examples|perf_bench|perf_profile|audit_deps|run_hooks|build_pkg|release|clean|fuzz_all|mutation)
+    env_setup|format|lint|test_all|test_unit|test_integration|test_cov|test_no_warnings|test_strict_warnings|test_examples|perf_bench|perf_profile|audit_deps|run_hooks|build_pkg|release|clean|fuzz_all|fuzz_campaign|harvest_dict|mutation|mutation_gate)
         "${COMMAND}" "$@"
         ;;
     help)

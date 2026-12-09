@@ -462,6 +462,8 @@ markers = [
 [tool.mutmut]
 source_paths = ["mailjet_rest"]
 only_mutate = [
+    "mailjet_rest/_httpx_compat.py",
+    "mailjet_rest/_json.py",
     "mailjet_rest/builders.py",
     "mailjet_rest/client.py",
     "mailjet_rest/config.py",
@@ -485,7 +487,16 @@ do_not_mutate = [
     "mailjet_rest/types.py",
 ]
 also_copy = ["scripts/", ".clusterfuzzlite/"]
-pytest_add_cli_args = ["-o", "addopts=", "-p", "no:benchmark", "-p", "no:xdist", "--ignore=tests/unit/packaging_and_fuzz/test_stubs.py"]
+pytest_add_cli_args = [
+    "-o",
+    "addopts=",
+    "-p",
+    "no:benchmark",
+    "-p",
+    "no:xdist",
+    "--ignore=tests/unit/packaging_and_fuzz",
+    "--ignore=tests/regression/packaging_ci_and_samples",
+]
 pytest_add_cli_args_test_selection = ["tests/unit", "tests/regression"]
 
 [tool.typos.default.extend-words]

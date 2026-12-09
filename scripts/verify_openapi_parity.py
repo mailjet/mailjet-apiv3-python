@@ -240,10 +240,11 @@ def verify_semver_invariants() -> dict[str, Any]:
 
     # 3. Immutable route registries and minimum count
     checks_run.append("immutable_route_registries")
-    for name, registry in (
+    registries: tuple[tuple[str, object], ...] = (
         ("ROUTE_MAP", routes.ROUTE_MAP),
         ("DEPRECATION_ADVISORY", routes.DEPRECATION_ADVISORY),
-    ):
+    )
+    for name, registry in registries:
         if not isinstance(registry, MappingProxyType):
             errors.append(f"routes.{name} must be an immutable MappingProxyType")
 
