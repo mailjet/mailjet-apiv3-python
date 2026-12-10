@@ -307,7 +307,12 @@ def test_changelog_and_performance_metrics_consistent_with_codebase() -> None:
         for node in tree.body
         if isinstance(node, ast.AnnAssign) and getattr(node.annotation, "id", None) == "TypeAlias"
     )
-    td_count = sum(1 for node in tree.body if isinstance(node, ast.ClassDef))
+    td_count = sum(
+        1
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and any(isinstance(base, ast.Name) and base.id == "TypedDict" for base in node.bases)
+    )
     assert alias_count == 18
     assert td_count == 17
 

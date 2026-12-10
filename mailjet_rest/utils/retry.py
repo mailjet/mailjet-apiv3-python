@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import secrets
+import time
 from collections.abc import Mapping
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Final
@@ -25,9 +26,11 @@ __all__ = [
     "TRANSIENT_STATUS_CODES",
     "JitterRetry",
     "compute_retry_delay",
+    "has_unseekable_stream",
     "parse_retry_after_http_date",
     "reset_stream_pointers",
     "run_async_with_retries",
+    "run_sync_with_retries",
     "snapshot_stream_offsets",
 ]
 
@@ -72,7 +75,7 @@ def parse_retry_after_http_date(raw_header: str, *, max_delay: float = MAX_RETRY
     Returns:
         float | None: Clamped non-negative delay in seconds, or None if not a valid HTTP-date.
     """
-    from datetime import datetime, timezone  # ruff: ignore[import-outside-top-level]
+    from datetime import UTC, datetime  # ruff: ignore[import-outside-top-level]
     from email.utils import parsedate_to_datetime  # ruff: ignore[import-outside-top-level]
 
     try:
@@ -80,8 +83,8 @@ def parse_retry_after_http_date(raw_header: str, *, max_delay: float = MAX_RETRY
     except (TypeError, ValueError, OverflowError):
         return None
     if parsed_dt.tzinfo is None:
-        parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
-    delay = (parsed_dt - datetime.now(timezone.utc)).total_seconds()
+        parsed_dt = parsed_dt.replace(tzinfo=UTC)
+    delay = (parsed_dt - datetime.now(UTC)).total_seconds()
     return min(max(0.0, delay), max_delay)
 
 
@@ -135,6 +138,37 @@ def _iter_stream_nodes(data: Any, files: Any) -> list[Any]:
             children = item.values() if isinstance(item, Mapping) else item
             stack.extend((elem, depth + 1) for elem in children)
     return nodes
+
+
+def has_unseekable_stream(data: Any, files: Any = None) -> bool:
+    """Return True if *data* or *files* contains a readable stream that cannot be rewound.
+
+    Returns:
+        bool: True when an unseekable readable stream is present.
+    """
+    stack: list[tuple[Any, int]] = [(data, 0), (files, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if item is None or isinstance(item, (bytes, bytearray, str)) or depth > 4:
+            continue
+        if callable(getattr(item, "read", None)):
+            if getattr(item, "closed", False):
+                return True
+            seekable_fn = getattr(item, "seekable", None)
+            if callable(seekable_fn) and not seekable_fn():
+                return True
+            if not (callable(getattr(item, "seek", None)) and callable(getattr(item, "tell", None))):
+                return True
+            try:
+                pos = item.tell()
+                if not isinstance(pos, int) or isinstance(pos, bool):
+                    return True
+            except (OSError, ValueError):
+                return True
+        elif isinstance(item, (Mapping, list, tuple)):
+            children = item.values() if isinstance(item, Mapping) else item
+            stack.extend((elem, depth + 1) for elem in children)
+    return False
 
 
 def snapshot_stream_offsets(data: Any, files: Any) -> dict[int, int]:
@@ -244,7 +278,8 @@ async def run_async_with_retries(
     if isinstance(raw_retries, bool) or not isinstance(raw_retries, int) or raw_retries < 0:
         msg = f"max_retries must be a non-negative integer, got {raw_retries!r}."
         raise ValueError(msg)
-    max_retries = min(raw_retries, max_retries_limit) if method in allowed_methods else 0
+    unseekable = has_unseekable_stream(data, files)
+    max_retries = 0 if unseekable else (min(raw_retries, max_retries_limit) if method in allowed_methods else 0)
     retryable_errors: tuple[type[Exception], ...] = (
         httpx2_mod.TimeoutException,
         httpx2_mod.NetworkError,
@@ -254,6 +289,8 @@ async def run_async_with_retries(
 
     initial_offsets = snapshot_stream_offsets(data, files)
     for attempt in range(max_retries + 1):
+        if attempt > 0:
+            reset_stream_pointers(data, files, initial_offsets)
         try:
             response = await send_fn()
         except (httpx2_mod.UnsupportedProtocol, httpx2_mod.DecodingError):
@@ -276,7 +313,65 @@ async def run_async_with_retries(
             delay = delay_or_done
 
         await asyncio.sleep(delay)
-        reset_stream_pointers(data, files, initial_offsets)
+
+    msg = "Retry loop exited unexpectedly."  # pragma: no cover
+    raise CriticalApiError(msg)  # pragma: no cover
+
+
+def run_sync_with_retries(
+    send_fn: Callable[[], Any],
+    *,
+    method: str,
+    url: str,
+    raw_retries: int,
+    max_retries_limit: int,
+    allowed_methods: tuple[str, ...],
+    transient_status_codes: frozenset[int],
+    max_delay: float,
+    data: Any,
+    files: Any,
+    log: logging.Logger,
+    retryable_errors: tuple[type[Exception], ...],
+    non_retryable_errors: tuple[type[Exception], ...] = (),
+) -> Any:
+    """Execute a synchronous transport callable with full-jitter retries and stream rewind.
+
+    Returns:
+        Any: Final HTTP response returned by ``send_fn``.
+    """
+    if isinstance(raw_retries, bool) or not isinstance(raw_retries, int) or raw_retries < 0:
+        msg = f"max_retries must be a non-negative integer, got {raw_retries!r}."
+        raise ValueError(msg)
+    unseekable = has_unseekable_stream(data, files)
+    max_retries = 0 if unseekable else (min(raw_retries, max_retries_limit) if method in allowed_methods else 0)
+
+    initial_offsets = snapshot_stream_offsets(data, files)
+    for attempt in range(max_retries + 1):
+        if attempt > 0:
+            reset_stream_pointers(data, files, initial_offsets)
+        try:
+            response = send_fn()
+        except non_retryable_errors:
+            raise
+        except retryable_errors as exc:
+            delay = _handle_retryable_exception(exc, attempt, max_retries, method, url, max_delay=max_delay, log=log)
+        else:
+            status = getattr(response, "status_code", None)
+            if attempt >= max_retries or status not in transient_status_codes:
+                return response
+            resp_headers = getattr(response, "headers", None)
+            retry_after = (
+                resp_headers.get("Retry-After") or resp_headers.get("retry-after") if resp_headers is not None else None
+            )
+            delay = compute_retry_delay(attempt, retry_after, max_delay=max_delay)
+            log.warning(
+                "Transient HTTP %s on %s %s; retry %d/%d in %.2fs", status, method, url, attempt + 1, max_retries, delay
+            )
+            if hasattr(response, "close"):
+                with suppress(Exception):
+                    response.close()
+
+        time.sleep(delay)
 
     msg = "Retry loop exited unexpectedly."  # pragma: no cover
     raise CriticalApiError(msg)  # pragma: no cover

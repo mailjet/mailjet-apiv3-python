@@ -12,7 +12,7 @@ import ssl
 import threading
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -217,7 +217,7 @@ class _TransportIntegrationHandler(http.server.BaseHTTPRequestHandler):
             self._srv.flaky_calls += 1
             if attempt < 2:
                 retry_after = (
-                    format_datetime(datetime.now(timezone.utc) - timedelta(seconds=1), usegmt=True)
+                    format_datetime(datetime.now(UTC) - timedelta(seconds=1), usegmt=True)
                     if self.headers.get("X-Use-Http-Date") == "1"
                     else "0"
                 )
