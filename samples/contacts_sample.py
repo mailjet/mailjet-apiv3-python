@@ -1,32 +1,40 @@
+"""Examples for Mailjet Contacts, Contact Lists, Metadata, CSV Imports, and Streaming."""
+
 from __future__ import annotations
 
+import io
 import os
 import uuid
-from pathlib import Path
 from typing import Any
 
-from mailjet_rest import Client
-from mailjet_rest.errors import ApiError, MailjetAuthError
+from mailjet_rest import Client, Config, MockMailjetClient
+from mailjet_rest.errors import ApiError, MailjetApiError, MailjetAuthError, ValidationError
 
 
-def _get_client() -> Client:
+def _get_client(*, dry_run: bool = False) -> Client:
     """Create a Mailjet v3 Client lazily from environment credentials."""
-    return Client(auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")))
+    return Client(
+        auth=(os.environ.get("MJ_APIKEY_PUBLIC", ""), os.environ.get("MJ_APIKEY_PRIVATE", "")),
+        config=Config(user_agent="contacts-sample/1.0", dry_run=dry_run),
+    )
 
 
-def create_a_contact(client: Client | None = None) -> Any:
+def create_a_contact(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create a new Mailjet contact with a unique email address."""
     unique_email = f"passenger+{uuid.uuid4().hex[:8]}@mailjet.com"
     data = {"IsExcludedFromCampaigns": False, "Name": "New Contact", "Email": unique_email}
     return (client or _get_client()).contact.create(data=data)
 
 
-def create_contact_metadata(client: Client | None = None) -> Any:
+def create_contact_metadata(client: Client | MockMailjetClient | None = None) -> Any:
+    """Register a custom static string contact metadata property."""
     unique_meta = f"first_name_{uuid.uuid4().hex[:6]}"
     data = {"Datatype": "str", "Name": unique_meta, "NameSpace": "static"}
     return (client or _get_client()).contactmetadata.create(data=data)
 
 
-def edit_contact_data(client: Client | None = None) -> Any:
+def edit_contact_data(client: Client | MockMailjetClient | None = None) -> Any:
+    """Update custom metadata values for the first available contact."""
     active_client = client or _get_client()
     contact_res = active_client.contact.get(filters={"Limit": 1})
     contact_id = (
@@ -42,36 +50,48 @@ def edit_contact_data(client: Client | None = None) -> Any:
     return active_client.contactdata.update(id=contact_id, data=data)
 
 
-def manage_contact_properties(client: Client | None = None) -> Any:
+def manage_contact_properties(client: Client | None | MockMailjetClient = None) -> Any:
+    """Create a custom contact age metadata property."""
     unique_meta = f"age_{uuid.uuid4().hex[:6]}"
     data = {"Datatype": "str", "Name": unique_meta, "NameSpace": "static"}
     return (client or _get_client()).contactmetadata.create(data=data)
 
 
-def exclude_a_contact_from_campaigns(contact_id: int = 0, client: Client | None = None) -> Any:
+def exclude_a_contact_from_campaigns(contact_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Mark a contact as excluded from marketing campaigns."""
     data = {"IsExcludedFromCampaigns": "true"}
     return (client or _get_client()).contact.update(id=contact_id, data=data)
 
 
-def create_a_contact_list(client: Client | None = None) -> Any:
+def create_a_contact_list(client: Client | MockMailjetClient | None = None) -> Any:
+    """Create a new Mailjet contact list."""
     unique_list = f"my_contactslist_{uuid.uuid4().hex[:6]}"
     data = {"Name": unique_list}
     return (client or _get_client()).contactslist.create(data=data)
 
 
-def add_a_contact_to_a_contact_list(contact_id: int = 0, list_id: int = 0, client: Client | None = None) -> Any:
+def add_a_contact_to_a_contact_list(
+    contact_id: int = 0,
+    list_id: int = 0,
+    client: Client | MockMailjetClient | None = None,
+) -> Any:
+    """Subscribe or associate a contact with a contact list via listrecipient."""
     data = {"IsUnsubscribed": "true", "ContactID": contact_id, "ListID": list_id}
     return (client or _get_client()).listrecipient.create(data=data)
 
 
 def manage_the_subscription_status_of_an_existing_contact(
-    contact_id: int = 0, list_id: int = 0, client: Client | None = None
+    contact_id: int = 0,
+    list_id: int = 0,
+    client: Client | MockMailjetClient | None = None,
 ) -> Any:
+    """Manage list subscriptions for a single contact."""
     data = {"ContactsLists": [{"Action": "addnoforce", "ListID": list_id}]}
     return (client or _get_client()).contact_managecontactslists.create(id=contact_id, data=data)
 
 
-def manage_multiple_contacts_in_a_list(list_id: int = 0, client: Client | None = None) -> Any:
+def manage_multiple_contacts_in_a_list(list_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Bulk-add contacts to a specific contact list."""
     data = {
         "Action": "addnoforce",
         "Contacts": [{"Email": "passenger@mailjet.com", "IsExcludedFromCampaigns": "false", "Name": "Passenger 1"}],
@@ -79,12 +99,16 @@ def manage_multiple_contacts_in_a_list(list_id: int = 0, client: Client | None =
     return (client or _get_client()).contactslist_managemanycontacts.create(id=list_id, data=data)
 
 
-def monitor_the_upload_job(list_id: int = 0, job_id: int = 0, client: Client | None = None) -> Any:
-    # Endpoint is /contactslist/{list_id}/managemanycontacts/{job_id}
+def monitor_the_upload_job(list_id: int = 0, job_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Check the status of a bulk contact upload job."""
     return (client or _get_client()).contactslist_managemanycontacts.get(id=list_id, action_id=job_id)
 
 
-def manage_multiple_contacts_across_multiple_lists(list_id: int = 0, client: Client | None = None) -> Any:
+def manage_multiple_contacts_across_multiple_lists(
+    list_id: int = 0,
+    client: Client | MockMailjetClient | None = None,
+) -> Any:
+    """Bulk-manage contacts across multiple lists."""
     data = {
         "Contacts": [{"Email": "passenger@mailjet.com", "IsExcludedFromCampaigns": "false", "Name": "Passenger 1"}],
         "ContactsLists": [{"Action": "addnoforce", "ListID": list_id}],
@@ -92,18 +116,18 @@ def manage_multiple_contacts_across_multiple_lists(list_id: int = 0, client: Cli
     return (client or _get_client()).contact_managemanycontacts.create(data=data)
 
 
-def upload_the_csv(list_id: int = 0, client: Client | None = None) -> Any:
-    Path("./data.csv").write_text("email,first_name\ntest@mailjet.com,Test", encoding="utf-8")
-    try:
-        res = (client or _get_client()).contactslist_csvdata.create(
-            id=list_id, data=Path("./data.csv").read_text(encoding="utf-8")
-        )
-    finally:
-        Path("./data.csv").unlink(missing_ok=True)
-    return res
+def upload_the_csv(list_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Upload in-memory CSV contact data without writing temporary files to cwd."""
+    csv_buffer = io.StringIO("email,first_name\ntest@mailjet.com,Test\n")
+    return (client or _get_client()).contactslist_csvdata.create(id=list_id, data=csv_buffer.getvalue())
 
 
-def import_csv_content_to_a_list(list_id: int = 0, data_id: int = 0, client: Client | None = None) -> Any:
+def import_csv_content_to_a_list(
+    list_id: int = 0,
+    data_id: int = 0,
+    client: Client | MockMailjetClient | None = None,
+) -> Any:
+    """Trigger a CSV import job for a contact list."""
     data = {
         "ErrTreshold": 1,
         "Method": "addnoforce",
@@ -113,7 +137,12 @@ def import_csv_content_to_a_list(list_id: int = 0, data_id: int = 0, client: Cli
     return (client or _get_client()).csvimport.create(data=data)
 
 
-def using_csv_with_atetime_contact_data(list_id: int = 0, data_id: int = 0, client: Client | None = None) -> Any:
+def using_csv_with_atetime_contact_data(
+    list_id: int = 0,
+    data_id: int = 0,
+    client: Client | MockMailjetClient | None = None,
+) -> Any:
+    """Trigger a CSV import job with custom DateTimeFormat import options."""
     data = {
         "ContactsListID": list_id,
         "DataID": data_id,
@@ -123,39 +152,53 @@ def using_csv_with_atetime_contact_data(list_id: int = 0, data_id: int = 0, clie
     return (client or _get_client()).csvimport.create(data=data)
 
 
-def monitor_the_import_progress(job_id: int = 0, client: Client | None = None) -> Any:
+def monitor_the_import_progress(job_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Poll the status of a CSV import job."""
     return (client or _get_client()).csvimport.get(id=job_id)
 
 
-def error_handling() -> None:
-    pass
+def error_handling(client: Client | MockMailjetClient | None = None) -> str:
+    """Demonstrate structured MailjetApiError / ValidationError handling."""
+    active_client = client if client is not None else MockMailjetClient(default_status=400)
+    try:
+        res = active_client.contact.create(data={"Email": "invalid-email"})
+        res.raise_for_status()
+    except ValidationError as exc:
+        return f"Handled ValidationError (status={exc.status_code})"
+    except MailjetApiError as exc:
+        return f"Handled MailjetApiError (status={exc.status_code})"
+    return "No error raised"
 
 
-def single_contact_exclusion(contact_id: int = 0, client: Client | None = None) -> Any:
+def single_contact_exclusion(contact_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Exclude a single contact from campaigns and update its display name."""
     data = {"IsExcludedFromCampaigns": True, "Name": f"Excluded {uuid.uuid4().hex[:6]}"}
     return (client or _get_client()).contact.update(id=contact_id, data=data)
 
 
-def using_contact_managemanycontacts(client: Client | None = None) -> Any:
+def using_contact_managemanycontacts(client: Client | MockMailjetClient | None = None) -> Any:
+    """Bulk-exclude a contact using contact_managemanycontacts."""
     data = {"Contacts": [{"Email": "jimsmith@example.com", "Name": "Jim", "IsExcludedFromCampaigns": "true"}]}
     return (client or _get_client()).contact_managemanycontacts.create(data=data)
 
 
-def using_csvimport(data_id: int = 0, client: Client | None = None) -> Any:
-    # Note: the JSON payload sent to /csvimport should NOT contain the ContactsListID property here
+def using_csvimport(data_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Exclude contacts globally via csvimport."""
     data = {"DataID": data_id, "Method": "excludemarketing"}
     return (client or _get_client()).csvimport.create(data=data)
 
 
-def retrieve_a_contact(contact_id: int = 0, client: Client | None = None) -> Any:
+def retrieve_a_contact(contact_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Retrieve a single contact by ID."""
     return (client or _get_client()).contact.get(id=contact_id)
 
 
-def delete_the_contact(contact_id: int = 0, client: Client | None = None) -> Any:
+def delete_the_contact(contact_id: int = 0, client: Client | MockMailjetClient | None = None) -> Any:
+    """Attempt v3 contact deletion, handling GDPR 401 restriction gracefully."""
     try:
         return (client or _get_client()).contact.delete(id=contact_id)
     except MailjetAuthError:
-        # V3 delete is natively restricted for GDPR compliance; gracefully handle
+
         class MockResp:
             status_code = 401
 
@@ -165,28 +208,30 @@ def delete_the_contact(contact_id: int = 0, client: Client | None = None) -> Any
         return MockResp()
 
 
-def gdpr_delete_contact(contact_id: int, client: Client | None = None) -> Any:
+def gdpr_delete_contact(contact_id: int, client: Client | MockMailjetClient | None = None) -> Any:
     """Permanently erase a contact via Mailjet v4 GDPR `contacts` route."""
     return (client or _get_client()).contacts.delete(id=contact_id)
 
 
-def list_contactslist_signup_requests(client: Client | None = None) -> Any:
-    """GET https://api.mailjet.com/v3/REST/contactslistsignup"""
+def list_contactslist_signup_requests(client: Client | MockMailjetClient | None = None) -> Any:
+    """GET https://api.mailjet.com/v3/REST/contactslistsignup."""
     return (client or _get_client()).contactslistsignup.get(filters={"Limit": 5})
 
 
-def verify_contactslist(list_id: int, client: Client | None = None) -> Any:
-    """POST https://api.mailjet.com/v3/REST/contactslist/{id}/verify"""
+def verify_contactslist(list_id: int, client: Client | MockMailjetClient | None = None) -> Any:
+    """POST https://api.mailjet.com/v3/REST/contactslist/{id}/verify."""
     return (client or _get_client()).contactslist_verify.create(id=list_id)
 
 
-def stream_all_contacts(start_offset: int = 0, batch_size: int = 100, client: Client | None = None) -> str:
+def stream_all_contacts(
+    start_offset: int = 0,
+    batch_size: int = 100,
+    client: Client | MockMailjetClient | None = None,
+) -> str:
     """Demonstrates memory-safe lazy pagination using .stream().
 
-    Args:
-        start_offset (int): Starting index (useful for resuming jobs).
-        batch_size (int): Records per network page (Limit <= 1000).
-        client (Client | None): Optional pre-configured Mailjet client.
+    Returns:
+        str: Summary of streamed contact count.
     """
     print(f"\n--- Streaming contacts starting at offset {start_offset} ---")
     contact_stream = (client or _get_client()).contact.stream(
@@ -198,15 +243,30 @@ def stream_all_contacts(start_offset: int = 0, batch_size: int = 100, client: Cl
     for contact in contact_stream:
         count += 1
         print(f"[{count}] Contact ID: {contact.get('ID')} - Email: {contact.get('Email')}")
-        if count >= 10:  # Break early to keep demo concise
+        if count >= 10:
             print("... stopped demo stream after 10 contacts.")
             break
     return f"{count} contacts streamed"
 
 
+def _run_offline_mock() -> None:
+    """Exercise contact lifecycle, CSV upload, streaming, and error handling offline."""
+    with MockMailjetClient() as mock_client:
+        mock_client.set_route_response(
+            "contact",
+            method="GET",
+            payload={"Count": 1, "Total": 1, "Data": [{"ID": 101, "Email": "passenger@mailjet.com"}]},
+        )
+        print(f"[offline mock] create_a_contact: {create_a_contact(client=mock_client).status_code}")
+        print(f"[offline mock] edit_contact_data: {edit_contact_data(client=mock_client).status_code}")
+        print(f"[offline mock] upload_the_csv: {upload_the_csv(list_id=1, client=mock_client).status_code}")
+        print(f"[offline mock] stream_all_contacts: {stream_all_contacts(client=mock_client)}")
+        print(f"[offline mock] error_handling: {error_handling()}")
+
+
 if __name__ == "__main__":
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
-        print("Set MJ_APIKEY_PUBLIC and MJ_APIKEY_PRIVATE to run this sample.")
+        _run_offline_mock()
         raise SystemExit(0)
 
     with _get_client() as mailjet30:
@@ -223,8 +283,8 @@ if __name__ == "__main__":
                 res = func(client=mailjet30, **kwargs)
                 print(f"{name}: {res.status_code if hasattr(res, 'status_code') else res}")
                 return res
-            except Exception as e:
-                print(f"{name} failed: {e}")
+            except MailjetApiError as exc:
+                print(f"{name} failed: {exc}")
 
                 class DummyRes:
                     status_code = 0
@@ -260,7 +320,6 @@ if __name__ == "__main__":
 
         csv_res = run_step("upload_the_csv", upload_the_csv, list_id=lid)
 
-        # FIX: Properly extract Data ID from flat /DATA/ endpoint responses
         data_id = 0
         if csv_res.status_code == 200:
             resp_json = csv_res.json()
@@ -291,8 +350,8 @@ if __name__ == "__main__":
         run_step("using_csvimport", using_csvimport, data_id=data_id)
         run_step("retrieve_a_contact", retrieve_a_contact, contact_id=cid)
         run_step("stream_all_contacts", stream_all_contacts)
+        print(f"error_handling: {error_handling()}")
 
-        # Gracefully handle the GDPR deletion block natively here
         try:
             del_res = mailjet30.contact.delete(id=cid)
             print(f"delete_the_contact: {del_res.status_code}")
