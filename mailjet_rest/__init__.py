@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from mailjet_rest._httpx_compat import HAS_HTTPX2
     from mailjet_rest.client import AsyncClient, Client, Config
     from mailjet_rest.endpoint import AsyncEndpoint, Endpoint
     from mailjet_rest.errors import (
@@ -24,9 +25,18 @@ if TYPE_CHECKING:
         TimeoutError,  # ruff: ignore[builtin-import-shadowing]
         ValidationError,
     )
-    from mailjet_rest.testing import MockMailjetClient
+    from mailjet_rest.testing import MockEndpoint, MockMailjetClient, MockResponse
     from mailjet_rest.utils.version import get_version
-    from mailjet_rest.webhooks import verify_webhook_signature
+    from mailjet_rest.webhooks import (
+        MAX_WEBHOOK_PAYLOAD_BYTES,
+        WebhookEvent,
+        WebhookEventPayload,
+        WebhookVerificationError,
+        parse_webhook_batch,
+        parse_webhook_event,
+        verify_webhook_payload,
+        verify_webhook_signature,
+    )
 
     __version__: str
 
@@ -43,17 +53,29 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CriticalApiError": ("mailjet_rest.errors", "CriticalApiError"),
     "DoesNotExistError": ("mailjet_rest.errors", "DoesNotExistError"),
     "Endpoint": ("mailjet_rest.endpoint", "Endpoint"),
+    "HAS_HTTPX2": ("mailjet_rest._httpx_compat", "HAS_HTTPX2"),
+    "MAX_WEBHOOK_PAYLOAD_BYTES": ("mailjet_rest.webhooks", "MAX_WEBHOOK_PAYLOAD_BYTES"),
     "MailjetApiError": ("mailjet_rest.errors", "MailjetApiError"),
     "MailjetAuthError": ("mailjet_rest.errors", "MailjetAuthError"),
     "MailjetNetworkError": ("mailjet_rest.errors", "MailjetNetworkError"),
+    "MockEndpoint": ("mailjet_rest.testing", "MockEndpoint"),
     "MockMailjetClient": ("mailjet_rest.testing", "MockMailjetClient"),
+    "MockResponse": ("mailjet_rest.testing", "MockResponse"),
     "TimeoutError": ("mailjet_rest.errors", "TimeoutError"),
     "ValidationError": ("mailjet_rest.errors", "ValidationError"),
+    "WebhookEvent": ("mailjet_rest.webhooks", "WebhookEvent"),
+    "WebhookEventPayload": ("mailjet_rest.webhooks", "WebhookEventPayload"),
+    "WebhookVerificationError": ("mailjet_rest.webhooks", "WebhookVerificationError"),
     "get_version": ("mailjet_rest.utils.version", "get_version"),
+    "parse_webhook_batch": ("mailjet_rest.webhooks", "parse_webhook_batch"),
+    "parse_webhook_event": ("mailjet_rest.webhooks", "parse_webhook_event"),
+    "verify_webhook_payload": ("mailjet_rest.webhooks", "verify_webhook_payload"),
     "verify_webhook_signature": ("mailjet_rest.webhooks", "verify_webhook_signature"),
 }
 
 __all__ = [
+    "HAS_HTTPX2",
+    "MAX_WEBHOOK_PAYLOAD_BYTES",
     "ActionDeniedError",
     "ApiError",
     "ApiRateLimitError",
@@ -68,15 +90,25 @@ __all__ = [
     "MailjetApiError",
     "MailjetAuthError",
     "MailjetNetworkError",
+    "MockEndpoint",
     "MockMailjetClient",
+    "MockResponse",
     "TimeoutError",
     "ValidationError",
+    "WebhookEvent",
+    "WebhookEventPayload",
+    "WebhookVerificationError",
     "get_version",
+    "parse_webhook_batch",
+    "parse_webhook_event",
+    "verify_webhook_payload",
     "verify_webhook_signature",
 ]
 
 
 _SUBMODULE_LOADERS: dict[str, Callable[[], Any]] = {
+    "mailjet_rest._httpx_compat": lambda: importlib.import_module("mailjet_rest._httpx_compat"),
+    "mailjet_rest._json": lambda: importlib.import_module("mailjet_rest._json"),
     "mailjet_rest.builders": lambda: importlib.import_module("mailjet_rest.builders"),
     "mailjet_rest.client": lambda: importlib.import_module("mailjet_rest.client"),
     "mailjet_rest.config": lambda: importlib.import_module("mailjet_rest.config"),

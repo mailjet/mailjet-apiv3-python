@@ -304,3 +304,106 @@ def test_mock_endpoint_validation_guards_and_close_semantics() -> None:
         caught_sync_err = exc
     assert caught_sync_err is not None and str(caught_sync_err) == "boom"
     assert len(err_mc.sent_requests) == 1
+
+
+def test_mock_mailjet_client_response_queues_and_route_overrides() -> None:
+    """MockMailjetClient prioritizes queued_responses FIFO, then (endpoint, method) and endpoint route overrides."""
+    queued_1 = MockResponse(status_code=202, _payload={"queued": 1})
+    route_post = MockResponse(status_code=201, _payload={"route": "post-override"})
+    route_any = MockResponse(status_code=206, _payload={"route": "endpoint-override"})
+
+    with MockMailjetClient(
+        queued_responses=[queued_1],
+        route_responses={
+            ("send", "POST"): route_post,
+            "contact": route_any,
+        },
+        default_status=200,
+    ) as client:
+        first = client.contact.get()
+        assert first.status_code == 202
+        assert first.json() == {"queued": 1}
+
+        second = client.send.create(data={"Messages": []})
+        assert second.status_code == 201
+        assert second.json() == {"route": "post-override"}
+
+        third = client.contact.get()
+        assert third.status_code == 206
+        assert third.json() == {"route": "endpoint-override"}
+
+        fourth = client.template.get()
+        assert fourth.status_code == 200
+
+
+def test_mock_mailjet_client_assertions_helpers_and_response_streaming() -> None:
+    """Cover MockMailjetClient assertion helpers, reset, repr, and MockResponse streaming/status props."""
+    mc = MockMailjetClient(default_status=201)
+    assert mc.last_request is None
+    assert "MockMailjetClient" in repr(mc)
+
+    mc.enqueue_response(status_code=200, payload={"ok": True}, text="line1\nline2")
+    mc.set_route_response("contact", method="POST", status_code=202, payload={"created": True})
+
+    r1 = mc.template.get()
+    assert r1.ok is True
+    assert r1.is_success is True
+    assert r1.content == b"line1\nline2"
+    assert list(r1.iter_bytes(chunk_size=5)) == [b"line1", b"\nline", b"2"]
+    assert list(r1.iter_lines()) == ["line1", "line2"]
+
+    r2 = mc.contact.create(data={"Email": "a@example.com"})
+    assert r2.status_code == 202
+    assert mc.last_request is not None
+    assert mc.last_request["endpoint"] == "contact"
+
+    mc.assert_called("contact", "POST")
+    mc.assert_called_once("template", "GET")
+    mc.assert_not_called("send", "POST")
+    mc.assert_call_count(2)
+
+    with pytest.raises(AssertionError):
+        mc.assert_called("send")
+    with pytest.raises(AssertionError):
+        mc.assert_called_once("send")
+    with pytest.raises(AssertionError):
+        mc.assert_not_called("contact")
+    with pytest.raises(AssertionError):
+        mc.assert_call_count(99)
+
+    mc.reset()
+    assert mc.sent_requests == []
+    assert mc.last_request is None
+
+
+def test_mock_mailjet_client_queue_kwargs_and_ping_status() -> None:
+    """Cover MockMailjetClient.queue_response, post/put/delete aliases, and ping false on 500."""
+    mc = MockMailjetClient(default_status=500)
+    assert bool(mc.ping()) is False
+
+    queued = mc.queue_response(status_code=200, payload={"ok": 1}, headers={"X-Test": "1"})
+    assert queued.headers["X-Test"] == "1"
+    post_resp = mc.send.post(data={"Messages": []})
+    assert post_resp.status_code == 200
+    put_resp = mc.contact.put(id=1, data={"Name": "x"})
+    assert put_resp.status_code == 500
+    del_resp = mc.contact.delete(id=1)
+    assert del_resp.status_code == 500
+
+
+def test_mock_stream_iterator_iter_bytes_and_iter_lines() -> None:
+    """Cover _MockStreamIterator.iter_bytes and iter_lines for items, raw_text, and empty payloads."""
+    mc = MockMailjetClient()
+    mc.queue_response(status_code=200, payload={"Data": [{"ID": 1}, {"ID": 2}]})
+    stream_items = mc.contact.stream()
+    assert list(stream_items.iter_lines()) == ['{"ID":1}', '{"ID":2}']
+    assert b"".join(stream_items.iter_bytes(chunk_size=4)) == b'{"ID":1}\n{"ID":2}\n'
+
+    mc.queue_response(status_code=200, text="raw1\nraw2")
+    stream_raw = mc.contact.stream()
+    assert list(stream_raw.iter_lines()) == ["raw1", "raw2"]
+    assert b"".join(stream_raw.iter_bytes(chunk_size=4)) == b"raw1\nraw2"
+
+    mc.queue_response(status_code=200, payload={"Data": []})
+    stream_empty = mc.contact.stream()
+    assert list(stream_empty.iter_bytes()) == []

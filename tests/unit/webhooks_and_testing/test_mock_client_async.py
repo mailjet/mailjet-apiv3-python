@@ -253,3 +253,64 @@ def test_mock_endpoint_async_validation_guards_and_context_exception() -> None:
         assert len(err_client.sent_requests) == 1
 
     asyncio.run(_run())
+
+
+def test_mock_mailjet_client_async_response_queues_and_route_overrides() -> None:
+    """Async MockMailjetClient prioritizes queued_responses FIFO, then (endpoint, method) and endpoint overrides."""
+    queued_1 = MockResponse(status_code=202, _payload={"queued": "async"})
+    route_post = MockResponse(status_code=201, _payload={"route": "async-post"})
+    route_any = MockResponse(status_code=206, _payload={"route": "async-endpoint"})
+
+    async def _run() -> None:
+        async with MockMailjetClient(
+            queued_responses=[queued_1],
+            route_responses={
+                ("send", "POST"): route_post,
+                "contact": route_any,
+            },
+            default_status=200,
+        ) as aclient:
+            first = await aclient.contact.get()
+            assert first.status_code == 202
+            assert first.json() == {"queued": "async"}
+
+            second = await aclient.send.create(data={"Messages": []})
+            assert second.status_code == 201
+            assert second.json() == {"route": "async-post"}
+
+            third = await aclient.contact.get()
+            assert third.status_code == 206
+            assert third.json() == {"route": "async-endpoint"}
+
+            fourth = await aclient.template.get()
+            assert fourth.status_code == 200
+
+    asyncio.run(_run())
+
+
+def test_mock_response_aiter_bytes_and_aiter_lines() -> None:
+    """Cover MockResponse.aiter_bytes and aiter_lines in async context."""
+
+    async def _run() -> None:
+        resp = MockResponse(status_code=200, text="alpha\nbeta")
+        chunks = [chunk async for chunk in resp.aiter_bytes(chunk_size=5)]
+        lines = [line async for line in resp.aiter_lines()]
+        assert chunks == [b"alpha", b"\nbeta"]
+        assert lines == ["alpha", "beta"]
+
+    asyncio.run(_run())
+
+
+def test_mock_stream_iterator_aiter_bytes_and_aiter_lines() -> None:
+    """Cover _MockStreamIterator.aiter_bytes and aiter_lines in async context."""
+
+    async def _run() -> None:
+        mc = MockMailjetClient()
+        mc.queue_response(status_code=200, payload={"Data": [{"ID": 10}]})
+        stream = mc.contact.stream()
+        chunks = [c async for c in stream.aiter_bytes(chunk_size=5)]
+        lines = [ln async for ln in stream.aiter_lines()]
+        assert b"".join(chunks) == b'{"ID":10}\n'
+        assert lines == ['{"ID":10}']
+
+    asyncio.run(_run())

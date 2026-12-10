@@ -9,7 +9,15 @@ from unittest.mock import patch
 
 import pytest
 
-from mailjet_rest.webhooks import verify_webhook_signature
+from mailjet_rest.webhooks import (
+    MAX_WEBHOOK_PAYLOAD_BYTES,
+    WebhookEvent,
+    WebhookVerificationError,
+    parse_webhook_batch,
+    parse_webhook_event,
+    verify_webhook_payload,
+    verify_webhook_signature,
+)
 
 
 def test_verify_webhook_signature_valid_replay_and_edge_cases() -> None:
@@ -191,3 +199,95 @@ def test_verify_webhook_signature_signed_timestamp_and_encoding_boundaries() -> 
     # Lone UTF-16 surrogates fail closed even after prefix stripping
     assert verify_webhook_signature(payload, "sha256=\udfff", secret) is False
     assert verify_webhook_signature(payload, raw_sig, "sec_\udcff") is False  # pragma: allowlist secret
+
+
+def test_verify_webhook_payload_and_parse_event_and_batch() -> None:
+    """verify_webhook_payload, parse_webhook_event, and parse_webhook_batch handle headers, batches, and errors."""
+    secret = "whsec_payload_test"  # pragma: allowlist secret
+    now_ts = int(time.time())
+    single_bytes = b'{"event":"sent","MessageID":101,"time":1700000000}'
+    single_sig = _sign_hex(secret, single_bytes)
+
+    assert (
+        verify_webhook_payload(
+            single_bytes,
+            secret,
+            headers={"x-mailjet-signature": f"sha256={single_sig}", "X-Mailjet-Timestamp": str(now_ts)},
+        )
+        is True
+    )
+    assert verify_webhook_payload(single_bytes.decode("utf-8"), secret, signature=single_sig) is True
+    assert verify_webhook_payload(single_bytes, secret, headers={}) is False
+    assert (
+        verify_webhook_payload(
+            single_bytes, secret, headers={"X-Mailjet-Signature": single_sig, "X-Mailjet-Timestamp": "not-int"}
+        )
+        is False
+    )
+    assert verify_webhook_payload(b"x" * (MAX_WEBHOOK_PAYLOAD_BYTES + 1), secret, signature=single_sig) is False
+
+    ev = parse_webhook_event(
+        single_bytes,
+        secret,
+        headers={"X-Mailjet-Signature": single_sig},
+    )
+    assert ev["event"] == "sent"
+    assert ev["MessageID"] == 101
+
+    # Single-element array is accepted by parse_webhook_event
+    arr_single = b'[{"event":"open","MessageID":102}]'
+    assert parse_webhook_event(arr_single, secret, signature=_sign_hex(secret, arr_single))["MessageID"] == 102
+
+    # Multi-element batch is rejected by parse_webhook_event, accepted by parse_webhook_batch
+    batch_bytes = b'[{"event":"sent","MessageID":1},{"event":"bounce","MessageID":2}]'
+    batch_sig = _sign_hex(secret, batch_bytes)
+    with pytest.raises(WebhookVerificationError, match="Expected a single webhook event"):
+        parse_webhook_event(batch_bytes, secret, signature=batch_sig)
+
+    batch = parse_webhook_batch(batch_bytes, secret, signature=batch_sig)
+    assert [item["MessageID"] for item in batch] == [1, 2]
+    assert len(parse_webhook_batch({"event": "click"})) == 1
+
+    # Invalid signature, invalid JSON, or missing 'event' raises WebhookVerificationError
+    with pytest.raises(WebhookVerificationError, match="verification failed"):
+        parse_webhook_event(single_bytes, secret, signature="0" * 64)
+    with pytest.raises(WebhookVerificationError, match="Raw payload bytes or str"):
+        parse_webhook_event({"event": "sent"}, secret)
+    with pytest.raises(WebhookVerificationError, match="not valid JSON"):
+        parse_webhook_event(b"{not-json")
+    with pytest.raises(WebhookVerificationError, match="missing a valid 'event'"):
+        parse_webhook_event({"MessageID": 1})
+    with pytest.raises(WebhookVerificationError, match="'time' field must be an integer"):
+        parse_webhook_event({"event": "sent", "time": True})
+
+
+def test_webhook_event_from_dict_and_payload_decode_errors() -> None:
+    """Cover WebhookEvent.from_dict and strict payload/UTF-8/JSON/type error branches."""
+    ev_obj = WebhookEvent.from_dict({"event": "sent", "time": 1700000000, "email": "u@example.com", "MessageID": 42})
+    assert ev_obj.event == "sent"
+    assert ev_obj.time == 1700000000
+    assert ev_obj.email == "u@example.com"
+    assert ev_obj.message_id == 42
+
+    secret = "whsec_edge"  # pragma: allowlist secret
+    assert (
+        verify_webhook_payload(
+            b'{"event":"sent"}',
+            secret,
+            headers={"X-Mailjet-Signature": _sign_hex(secret, b'{"event":"sent"}'), "X-Mailjet-Timestamp": "   "},
+        )
+        is True
+    )
+
+    with pytest.raises(WebhookVerificationError, match="surrogates"):
+        parse_webhook_event("\ud800")
+    with pytest.raises(WebhookVerificationError, match="must be bytes or str"):
+        parse_webhook_event(123)  # type: ignore[arg-type]
+    with pytest.raises(WebhookVerificationError, match="valid UTF-8"):
+        parse_webhook_event(b"\xff\xfe")
+    with pytest.raises(WebhookVerificationError, match="not valid JSON"):
+        parse_webhook_event(b'{"x": NaN}')
+    with pytest.raises(WebhookVerificationError, match="JSON object or array"):
+        parse_webhook_event(b"123")
+    with pytest.raises(WebhookVerificationError, match="must be a JSON object"):
+        parse_webhook_batch(b"[123]")
