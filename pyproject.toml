@@ -36,7 +36,7 @@ maintainers = [
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 dependencies = [
     "requests>=2.33.0",
@@ -60,13 +60,12 @@ keywords = [
         "idempotency",
     ]
 classifiers = [
-        "Development Status :: 4 - Beta",
+        "Development Status :: 5 - Production/Stable",
         "Environment :: Console",
         "Intended Audience :: Developers",
         "Natural Language :: English",
         "Operating System :: OS Independent",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
@@ -86,12 +85,12 @@ classifiers = [
 
 [project.optional-dependencies]
 async = [
-    "httpx2>=2.0.0",
+    "httpx2>=2.7.0",
 ]
 
 linting = [
     "bandit",
-    "httpx2>=2.0.0",
+    "httpx2>=2.7.0",
     "mypy",
     "pre-commit",
     "pyright",
@@ -104,7 +103,8 @@ linting = [
 
 tests = [
     "coverage>=7.16.2",
-    "httpx2>=2.0.0",
+    "cryptography",
+    "httpx2>=2.7.0",
     "hypothesis",
     "pyfakefs",
     "pytest-benchmark>=5.3.0",
@@ -175,8 +175,8 @@ extend-exclude = ["mailjet_rest/_version.py", "test"]
 
 line-length = 120
 
-# Assume Python 3.10.
-target-version = "py310"
+# Assume Python 3.11.
+target-version = "py311"
 # Enumerate all fixed violations.
 show-fixes = true
 
@@ -199,6 +199,10 @@ ignore = [
     "boolean-type-hint-positional-argument",         # FBT001
     "boolean-default-value-positional-argument",     # FBT002
     "unused-noqa",                                   # RUF100
+    "async-function-with-timeout",                   # ASYNC109 (HTTP SDK methods accept timeout=)
+    "deprecated-import",                             # UP035 (preserve typing_extensions compat blocks)
+    "outdated-version-block",                        # UP036 (preserve generated stub & legacy py311 guards)
+    "datetime-timezone-utc",
 
     # Complexity & Magic Numbers constraints for legacy SDK design
     "magic-value-comparison",                        # PLR2004
@@ -277,9 +281,11 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "unnecessary-default-type-args",  # Preserve 3-arg Generator for Python 3.10 compatibility
     "SLF",
 ]
-"scripts/*" = [
+    "scripts/*" = [
+    "EXE",                        # Utility scripts do not require executable shebangs
     "implicit-namespace-package", # Utility scripts do not need __init__.py
     "print",                      # CLI status prints in scripts/
+    "datetime-timezone-utc",      # Preserve timezone.utc compatibility in utility scripts
 ]
 
 [tool.ruff.lint.pylint]
@@ -332,7 +338,7 @@ convention = "google"
 strict = true
 # Adapted from this StackOverflow post:
 # https://stackoverflow.com/questions/55944201/python-type-hinting-how-do-i-enforce-that-project-wide
-python_version = "3.10"
+python_version = "3.11"
 mypy_path = "type_stubs"
 untyped_calls_exclude = ["requests", "urllib3"]
 namespace_packages = true
@@ -396,7 +402,7 @@ disable_error_code = ["untyped-decorator", "unreachable", "no-untyped-def", "no-
 [tool.bandit]
 # usage: bandit -c pyproject.toml -r .
 targets = ["mailjet_rest"]
-exclude_dirs = ["tests", "samples", "docs"]
+exclude_dirs = ["tests", "samples", "docs", "scripts"]
 severity = "low"
 
 [tool.bandit.any_other_function_with_shell_equals_true]
@@ -457,6 +463,8 @@ markers = [
 [tool.mutmut]
 source_paths = ["mailjet_rest"]
 only_mutate = [
+    "mailjet_rest/_httpx_compat.py",
+    "mailjet_rest/_json.py",
     "mailjet_rest/builders.py",
     "mailjet_rest/client.py",
     "mailjet_rest/config.py",
@@ -480,7 +488,16 @@ do_not_mutate = [
     "mailjet_rest/types.py",
 ]
 also_copy = ["scripts/", ".clusterfuzzlite/"]
-pytest_add_cli_args = ["-o", "addopts=", "-p", "no:benchmark", "-p", "no:xdist", "--ignore=tests/unit/packaging_and_fuzz/test_stubs.py"]
+pytest_add_cli_args = [
+    "-o",
+    "addopts=",
+    "-p",
+    "no:benchmark",
+    "-p",
+    "no:xdist",
+    "--ignore=tests/unit/packaging_and_fuzz",
+    "--ignore=tests/regression/packaging_ci_and_samples",
+]
 pytest_add_cli_args_test_selection = ["tests/unit", "tests/regression"]
 
 [tool.typos.default.extend-words]

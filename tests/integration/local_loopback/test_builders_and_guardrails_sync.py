@@ -23,7 +23,7 @@ from mailjet_rest.builders import (
     TemplateContentBuilder,
     _clone_message_payload,
 )
-from mailjet_rest.utils import filesystem_security, guardrails as guardrails_mod, html_guard, telemetry
+from mailjet_rest.utils import filesystem_security, html_guard, telemetry
 from mailjet_rest.utils.guardrails import RedactingFilter, SecretAuth, SecurityGuard
 from tests.integration.local_loopback._servers import (
     _BrokenMapping,
@@ -738,7 +738,9 @@ def test_guardrails_ssrf_idna_fingerprinting_timeouts_headers_segments_and_auth(
         return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
 
     expected_fp = SecurityGuard.generate_payload_fingerprint(p1)
-    monkeypatch.setattr(guardrails_mod, "_orjson", SimpleNamespace(OPT_SORT_KEYS=1, dumps=_fake_orjson_dumps))
+    monkeypatch.setattr(
+        "mailjet_rest.utils.guardrails._orjson", SimpleNamespace(OPT_SORT_KEYS=1, dumps=_fake_orjson_dumps)
+    )
     assert SecurityGuard.generate_payload_fingerprint(p1) == expected_fp
     assert len(SecurityGuard.generate_payload_fingerprint(cast("Any", {1: "one", 2: "two"}))) == 64
     monkeypatch.undo()

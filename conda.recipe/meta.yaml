@@ -18,7 +18,7 @@ source:
 
 build:
   number: 0
-  skip: True  # [py<310]
+  skip: True  # [py<311]
   script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv
   script_env:
     - SETUPTOOLS_SCM_PRETEND_VERSION={{ version }}
@@ -35,7 +35,8 @@ requirements:
     - requests >=2.33.0
     - typing-extensions >=4.7.1  # [py<312]
   run_constrained:
-    - httpx2 >=2.0.0
+    - httpx2 >=2.7.0
+    - orjson >=3.10.0
 
 test:
   imports:
@@ -51,7 +52,7 @@ test:
     - tests/fuzz/
     - tests/unit/
   requires:
-    - httpx2 >=2.0.0
+    - httpx2 >=2.7.0
     - hypothesis
     - pip
     - pytest
