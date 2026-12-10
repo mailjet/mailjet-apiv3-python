@@ -9,7 +9,7 @@ import email.utils
 import io
 import logging
 import warnings
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -121,8 +121,8 @@ def test_config_api_url_missing_slash() -> None:
 
 
 def test_user_agent() -> None:
-    client = Client(auth=("test", "test"))
-    assert "mailjet-apiv3-python" in client.session.headers["User-Agent"]
+    with Client(auth=("test", "test")) as client:
+        assert "mailjet-apiv3-python" in client.session.headers["User-Agent"]
 
 
 def test_header_constants_immutability(client_offline: Client) -> None:
@@ -137,15 +137,15 @@ def test_header_constants_immutability(client_offline: Client) -> None:
 def test_infinite_timeout_deprecation_warning(monkeypatch: Any) -> None:
     """Verify passing a null timeout issues a warning and sets it locally."""
     with pytest.warns(DeprecationWarning, match="allows infinite socket blocking"):
-        client = Client(auth=("test", "test"), timeout=None)
+        with Client(auth=("test", "test"), timeout=None) as client:
 
-        def mock_resp(**kwargs: Any) -> requests.Response:
-            r = requests.Response()
-            r.status_code = 200
-            return r
+            def mock_resp(**kwargs: Any) -> requests.Response:
+                r = requests.Response()
+                r.status_code = 200
+                return r
 
-        monkeypatch.setattr(client.session, "request", mock_resp)
-        client.contact.get(timeout=None)
+            monkeypatch.setattr(client.session, "request", mock_resp)
+            client.contact.get(timeout=None)
 
 
 def test_config_max_retries_validation() -> None:
@@ -399,8 +399,8 @@ def test_retry_budget_ceiling_http_date_and_error_log_sanitization(caplog: pytes
     with pytest.raises(ValueError, match="max_retries"):
         Config(max_retries=21)
 
-    future_dt = datetime.now(timezone.utc) + timedelta(seconds=300)
-    past_dt = datetime.now(timezone.utc) - timedelta(seconds=60)
+    future_dt = datetime.now(UTC) + timedelta(seconds=300)
+    past_dt = datetime.now(UTC) - timedelta(seconds=60)
     assert BaseClient._compute_retry_delay(0, email.utils.format_datetime(future_dt)) == 60.0
     assert BaseClient._compute_retry_delay(0, email.utils.format_datetime(past_dt)) == 0.0
 
@@ -429,7 +429,7 @@ def test_retry_budget_ceiling_http_date_and_error_log_sanitization(caplog: pytes
 
 def test_compute_retry_delay_bounds_and_http_date_max_delay() -> None:
     """Kill survived mutants in compute_retry_delay exponentiation and uniform bounds."""
-    future_dt = datetime.now(timezone.utc) + timedelta(seconds=30)
+    future_dt = datetime.now(UTC) + timedelta(seconds=30)
     http_date = email.utils.format_datetime(future_dt)
     assert compute_retry_delay(0, retry_after_header=http_date, max_delay=5.0) == 5.0
 

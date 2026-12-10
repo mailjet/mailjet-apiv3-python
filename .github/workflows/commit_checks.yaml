@@ -85,7 +85,7 @@ jobs:
       - name: Run offline tests
         run: |
           pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py tests/integration/local_loopback tests/integration/contracts --cov=mailjet_rest --cov-report=xml --cov-report=json
-          python scripts/check_per_file_coverage.py --min-coverage 88.0
+          python scripts/check_per_file_coverage.py --min-coverage 93.0
           python tests/test_boot.py
           pytest tests/test_perf.py
 

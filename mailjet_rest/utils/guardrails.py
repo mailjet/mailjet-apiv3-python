@@ -22,6 +22,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 from urllib.parse import quote, unquote, urlparse
 
+from mailjet_rest._json import _orjson as _default_orjson, dumps as _json_dumps
 from mailjet_rest.utils.filesystem_security import (
     check_file_size as _check_file_size,
     validate_attachment_path as _validate_attachment_path,
@@ -36,12 +37,15 @@ from mailjet_rest.utils.transport_security import (
     SecretAuth,
     SecureHTTPAdapter,
     _build_tls_context,
+    create_tls_context,
     get_secure_ssl_context,
     resolve_tls_verify,
+    validate_ssl_context,
 )
 
 
 if TYPE_CHECKING:
+    import ssl
     from html.parser import HTMLParser
     from pathlib import Path
 
@@ -53,11 +57,8 @@ if TYPE_CHECKING:
         TimeoutType,
     )
 
-try:
-    import orjson as _orjson_mod
-except ImportError:  # pragma: no cover - optional speedup extra
-    _orjson_mod = None
-_orjson: Any = _orjson_mod
+
+_orjson: Any = _default_orjson
 
 
 if sys.version_info >= (3, 12):
@@ -608,15 +609,31 @@ class SecurityGuard(metaclass=_LazyGuardMeta):
 
     @staticmethod
     def _canonical_json_bytes(safe_payload: Any) -> bytes:
-        if _orjson is not None:
-            try:
-                raw: bytes = _orjson.dumps(safe_payload, option=_orjson.OPT_SORT_KEYS, default=str)
-            except TypeError:
-                # Fall back to stdlib json.dumps when orjson rejects non-str keys.
-                pass
-            else:
-                return raw
-        return json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        if _orjson is None:
+            return json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        return _json_dumps(safe_payload, sort_keys=True, default=str).encode("utf-8")
+
+    @staticmethod
+    def create_tls_context(
+        ca_bundle: str | Path | None = None,
+        *,
+        allow_256bit_ecc: bool | None = None,
+    ) -> ssl.SSLContext:
+        """Create a hardened SSLContext enforcing TLS 1.2+ and PQC/P-384 group preference.
+
+        Returns:
+            ssl.SSLContext: Hardened SSL context.
+        """
+        return create_tls_context(ca_bundle=ca_bundle, allow_256bit_ecc=allow_256bit_ecc)
+
+    @staticmethod
+    def validate_ssl_context(ssl_context: ssl.SSLContext) -> ssl.SSLContext:
+        """Reject non-SSLContext or insecure custom SSLContext configurations (CWE-295).
+
+        Returns:
+            ssl.SSLContext: Validated SSL context.
+        """
+        return validate_ssl_context(ssl_context)
 
     @staticmethod
     def generate_payload_fingerprint(payload: Mapping[str, Any] | dict[str, Any] | SendV31Payload | list[Any]) -> str:

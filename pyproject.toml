@@ -202,7 +202,6 @@ ignore = [
     "async-function-with-timeout",                   # ASYNC109 (HTTP SDK methods accept timeout=)
     "deprecated-import",                             # UP035 (preserve typing_extensions compat blocks)
     "outdated-version-block",                        # UP036 (preserve generated stub & legacy py311 guards)
-    "datetime-timezone-utc",
 
     # Complexity & Magic Numbers constraints for legacy SDK design
     "magic-value-comparison",                        # PLR2004

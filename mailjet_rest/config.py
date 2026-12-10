@@ -1,6 +1,7 @@
 """Configuration settings for the Mailjet SDK."""
 
-from dataclasses import dataclass
+import ssl
+from dataclasses import dataclass, fields
 from typing import ClassVar
 
 from mailjet_rest._version import __version__
@@ -19,7 +20,7 @@ class Config:
         ALLOWED_ROOT_DOMAIN (ClassVar[str]): The permitted root domain to prevent SSRF.
         version (str): The API version to use (e.g., 'v3', 'v3.1', 'v1').
         api_url (str): The base URL for the Mailjet API.
-        user_agent (str): The User-Agent string sent with API requests.
+        user_agent (str | None): Optional custom User-Agent prefix.
         timeout (TimeoutType): Request timeout in seconds.
         dry_run (bool): Intercept mutating calls without performing network requests.
         enable_security_audit (bool): Enable runtime PEP 578 security audit event emission.
@@ -30,14 +31,16 @@ class Config:
         warn_unclosed (bool): Emit ResourceWarning on garbage collection if session was not closed.
         max_retries (int): Maximum retry attempts for transient connection and HTTP errors.
         trust_env (bool): Honor environment proxy/NETRC/CA variables when creating HTTP sessions.
+        ssl_context (ssl.SSLContext | None): Optional custom SSLContext for outbound TLS connections.
     """
 
     ALLOWED_ROOT_DOMAIN: ClassVar[str] = "mailjet.com"
     MAX_RETRIES_LIMIT: ClassVar[int] = 20
+    DEFAULT_USER_AGENT: ClassVar[str] = f"mailjet-apiv3-python/{__version__}"
 
     version: ApiVersion = "v3"
     api_url: str = "https://api.mailjet.com/"
-    user_agent: str = f"mailjet-apiv3-python/v{__version__}"
+    user_agent: str | None = None
     timeout: TimeoutType = _DEFAULT_TIMEOUT
     dry_run: bool = False
     enable_security_audit: bool = False
@@ -48,6 +51,7 @@ class Config:
     warn_unclosed: bool = False
     max_retries: int = 3
     trust_env: bool = False
+    ssl_context: ssl.SSLContext | None = None
 
     @staticmethod
     def _validate_bool_flag(name: str, value: object) -> None:
@@ -90,3 +94,46 @@ class Config:
         self._validate_int_min("max_retries", self.max_retries, 0, self.MAX_RETRIES_LIMIT)
         self._validate_bool_flag("warn_unclosed", self.warn_unclosed)
         self._validate_bool_flag("trust_env", self.trust_env)
+
+        # 6. Validate optional user_agent against CRLF / header injection
+        if self.user_agent is not None:
+            if not isinstance(self.user_agent, str):
+                msg = f"user_agent must be a str or None, got {type(self.user_agent).__name__}."  # type: ignore[unreachable]
+                raise TypeError(msg)
+            if "\r" in self.user_agent or "\n" in self.user_agent:
+                msg = "Security Violation: CRLF injection detected in 'user_agent'."
+                raise ValueError(msg)
+            stripped_ua = self.user_agent.strip()
+            if stripped_ua:
+                SecurityGuard.sanitize_headers({"User-Agent": stripped_ua})
+                self.user_agent = stripped_ua
+            else:
+                self.user_agent = None
+
+        # 7. Validate optional custom SSLContext
+        if self.ssl_context is not None:
+            SecurityGuard.validate_ssl_context(self.ssl_context)
+
+    @property
+    def effective_user_agent(self) -> str:
+        """Full User-Agent header value, prefixing any custom ``user_agent``.
+
+        Returns:
+            str: Effective User-Agent header string.
+        """
+        return f"{self.user_agent} {self.DEFAULT_USER_AGENT}" if self.user_agent else self.DEFAULT_USER_AGENT
+
+    def __repr__(self) -> str:
+        """Return a redacted representation safe for logs and tracebacks.
+
+        Returns:
+            str: Redacted Config representation.
+        """
+        parts: list[str] = []
+        for field in fields(self):
+            val = getattr(self, field.name)
+            if field.name == "auth" or any(tok in field.name.lower() for tok in ("secret", "password", "token")):
+                parts.append(f"{field.name}='***'")
+            else:
+                parts.append(f"{field.name}={val!r}")
+        return f"{self.__class__.__name__}({', '.join(parts)})"

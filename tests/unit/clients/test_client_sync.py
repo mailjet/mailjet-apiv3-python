@@ -47,17 +47,16 @@ if TYPE_CHECKING:
 def test_bearer_token_auth_initialization() -> None:
     """Verify that passing a string to auth configures Bearer token (Content API v1)."""
     token = "secret_v1_token_123"
-    client = Client(auth=token)
-
-    assert client.auth == token
-    assert client.session.headers.get("Authorization") == f"Bearer {token}"
+    with Client(auth=token) as client:
+        assert client.auth == token
+        assert client.session.headers.get("Authorization") == f"Bearer {token}"
 
 
 def test_basic_auth_initialization() -> None:
     """Verify standard tuple initialization constructs Basic Auth correctly."""
-    client = Client(auth=("pub_key", "priv_key"))
-    assert client.auth == ("pub_key", "priv_key")
-    assert client.session.auth == ("pub_key", "priv_key")
+    with Client(auth=("pub_key", "priv_key")) as client:
+        assert client.auth == ("pub_key", "priv_key")
+        assert client.session.auth == ("pub_key", "priv_key")
 
 
 def test_auth_validation_errors() -> None:
@@ -86,8 +85,8 @@ def test_client_repr_and_str_redact_secrets() -> None:
 
 def test_client_mount_retry_adapter() -> None:
     """Verify the resilient HTTP adapter mounts gracefully to intercept connection bugs."""
-    client = Client(auth=("a", "b"))
-    assert "https://" in client.session.adapters
+    with Client(auth=("a", "b")) as client:
+        assert "https://" in client.session.adapters
 
 
 def test_ambiguity_warnings_logged(client_offline: Client, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -247,8 +246,8 @@ def test_client_custom_version() -> None:
 
 
 def test_secure_http_adapter_mounted() -> None:
-    client = Client(auth=("test", "test"))
-    assert "https://" in client.session.adapters
+    with Client(auth=("test", "test")) as client:
+        assert "https://" in client.session.adapters
 
 
 def test_client_explicit_close() -> None:
@@ -286,17 +285,16 @@ def test_client_dir_includes_dynamic_endpoints(client_offline: Client) -> None:
 
 def test_dry_run_intercepts_mutations(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that dry_run=True intercepts POST requests and prevents network calls."""
-    client = Client(auth=("a", "b"), dry_run=True)
+    with Client(auth=("a", "b"), dry_run=True) as client:
+        # We patch the request method to FAIL if it gets called
+        def mock_fail(*args: Any, **kwargs: Any) -> requests.Response:
+            pytest.fail("Network request executed during dry_run!")
 
-    # We patch the request method to FAIL if it gets called
-    def mock_fail(*args: Any, **kwargs: Any) -> requests.Response:
-        pytest.fail("Network request executed during dry_run!")
+        monkeypatch.setattr(client.session, "request", mock_fail)
 
-    monkeypatch.setattr(client.session, "request", mock_fail)
-
-    # Executing a POST request
-    response = client.contact.create(data={"Name": "Test"})
-    assert response.status_code == 200
+        # Executing a POST request
+        response = client.contact.create(data={"Name": "Test"})
+        assert response.status_code == 200
 
 
 @patch("sys.audit")
@@ -446,6 +444,7 @@ def test_lazy_session_and_pool_configuration() -> None:
 
 def test_warn_unclosed_opt_in_lifecycle() -> None:
     """ResourceWarning is emitted on GC only when Config.warn_unclosed=True and session was opened."""
+    gc.collect()
     with warnings.catch_warnings(record=True) as quiet_warnings:
         warnings.simplefilter("always", ResourceWarning)
         c_default = Client(auth=("api_key_value", "api_secret_value"))
@@ -583,20 +582,20 @@ def test_auto_idempotency_modes(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(Client, "_execute_request", mock_exec)
 
-    client_uuid = Client(auth=("pub", "priv"), auto_idempotency_mode="uuid4")
-    client_uuid.api_call("POST", "https://api.mailjet.com/v3/REST/contact", data={"a": 1})
+    with Client(auth=("pub", "priv"), auto_idempotency_mode="uuid4") as client_uuid:
+        client_uuid.api_call("POST", "https://api.mailjet.com/v3/REST/contact", data={"a": 1})
     assert len(captured_headers[-1]["Idempotency-Key"]) == 36
 
-    client_off = Client(auth=("pub", "priv"), auto_idempotency_mode="off")
-    client_off.api_call("POST", "https://api.mailjet.com/v3/REST/contact", data={"a": 1})
+    with Client(auth=("pub", "priv"), auto_idempotency_mode="off") as client_off:
+        client_off.api_call("POST", "https://api.mailjet.com/v3/REST/contact", data={"a": 1})
     assert "Idempotency-Key" not in captured_headers[-1]
-    client_fp = Client(auth=("pub", "priv"), auto_idempotency_mode="fingerprint")
-    client_fp.api_call(
-        "POST",
-        "https://api.mailjet.com/v3/REST/contact",
-        headers={"idempotency-key": "caller-supplied"},
-        data={"a": 1},
-    )
+    with Client(auth=("pub", "priv"), auto_idempotency_mode="fingerprint") as client_fp:
+        client_fp.api_call(
+            "POST",
+            "https://api.mailjet.com/v3/REST/contact",
+            headers={"idempotency-key": "caller-supplied"},
+            data={"a": 1},
+        )
     assert captured_headers[-1]["idempotency-key"] == "caller-supplied"
     assert "Idempotency-Key" not in captured_headers[-1]
 
