@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from mailjet_rest.client import AsyncClient, _httpx2
+from mailjet_rest.client import _httpx2
+from mailjet_rest.client import AsyncClient
 
 
 pytestmark = pytest.mark.skipif(_httpx2 is None, reason="httpx2 is not installed")

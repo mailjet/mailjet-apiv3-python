@@ -186,45 +186,45 @@ def test_registry_uri_interpolation_path_traversal_cwe22(client_offline: Client)
 
 def test_legacy_kwargs_emit_deprecation_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that using ensure_ascii or data_encoding in Client.create emits a warning."""
-    client = Client(auth=("a", "b"), version="v3")
+    with Client(auth=("a", "b"), version="v3") as client:
 
-    def mock_request(method: str, url: str, data: Any = None, json: Any = None, **kwargs: Any) -> requests.Response:
-        assert "ensure_ascii" not in kwargs  # Should be consumed by the wrapper
-        assert data is not None or json is not None
+        def mock_request(method: str, url: str, data: Any = None, json: Any = None, **kwargs: Any) -> requests.Response:
+            assert "ensure_ascii" not in kwargs  # Should be consumed by the wrapper
+            assert data is not None or json is not None
 
-        if data is not None:
-            assert "\\u" not in data if isinstance(data, str) else True
+            if data is not None:
+                assert "\\u" not in data if isinstance(data, str) else True
 
-        resp = requests.Response()
-        resp.status_code = 200
-        return resp
+            resp = requests.Response()
+            resp.status_code = 200
+            return resp
 
-    monkeypatch.setattr(client.session, "request", mock_request)
+        monkeypatch.setattr(client.session, "request", mock_request)
 
-    # Triggering via create()
-    with pytest.warns(DeprecationWarning, match="'ensure_ascii' and 'data_encoding' are deprecated"):
-        client.contact.create(data={"Name": "Test"}, ensure_ascii=False)
+        # Triggering via create()
+        with pytest.warns(DeprecationWarning, match="'ensure_ascii' and 'data_encoding' are deprecated"):
+            client.contact.create(data={"Name": "Test"}, ensure_ascii=False)
 
-    # Triggering via update()
-    with pytest.warns(DeprecationWarning, match="'ensure_ascii' and 'data_encoding' are deprecated"):
-        client.contact.update(id=1, data={"Name": "Test"}, ensure_ascii=False)
+        # Triggering via update()
+        with pytest.warns(DeprecationWarning, match="'ensure_ascii' and 'data_encoding' are deprecated"):
+            client.contact.update(id=1, data={"Name": "Test"}, ensure_ascii=False)
 
 
 def test_legacy_encoding_injection(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that explicitly passing data_encoding actually transcodes the payload to bytes."""
-    client = Client(auth=("a", "b"), version="v3")
+    with Client(auth=("a", "b"), version="v3") as client:
 
-    def mock_request(method: str, url: str, data: Any = None, **kwargs: Any) -> requests.Response:
-        assert isinstance(data, bytes)  # It was encoded!
-        resp = requests.Response()
-        resp.status_code = 200
-        return resp
+        def mock_request(method: str, url: str, data: Any = None, **kwargs: Any) -> requests.Response:
+            assert isinstance(data, bytes)  # It was encoded!
+            resp = requests.Response()
+            resp.status_code = 200
+            return resp
 
-    monkeypatch.setattr(client.session, "request", mock_request)
+        monkeypatch.setattr(client.session, "request", mock_request)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        client.contact.create(data={"Name": "Test"}, data_encoding="utf-8")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            client.contact.create(data={"Name": "Test"}, data_encoding="utf-8")
 
 
 @pytest.mark.parametrize("route_name,replacement", DEPRECATION_ADVISORY.items())

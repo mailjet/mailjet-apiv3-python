@@ -19,7 +19,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mailjet_rest.client import AsyncClient, Config, _httpx2, parse_response
+from mailjet_rest.client import _httpx2
+from mailjet_rest.client import AsyncClient, Config, parse_response
 from mailjet_rest.endpoint import AsyncEndpoint
 from mailjet_rest.errors import (
     ApiError,
@@ -43,7 +44,7 @@ from mailjet_rest.utils.guardrails import SecretAuth
 def test_async_client_import_error_when_httpx2_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify AsyncClient raises ImportError when httpx2 is unavailable."""
     monkeypatch.setattr("mailjet_rest.client._httpx2", None)
-    with pytest.raises(ImportError, match="AsyncClient requires 'httpx2>=2.0.0'"):
+    with pytest.raises(ImportError, match=r"AsyncClient requires 'httpx2>=2\.(0|7)\.0'"):
         AsyncClient(auth=("pub", "priv"))
 
 
@@ -114,6 +115,7 @@ def test_async_client_lazy_session_tls_keepalive_and_warn_unclosed() -> None:
 
     asyncio.run(_run())
 
+    gc.collect()
     with warnings.catch_warnings(record=True) as quiet_warnings:
         warnings.simplefilter("always", ResourceWarning)
         c_quiet = AsyncClient(auth=("pub_key", "priv_key"))
