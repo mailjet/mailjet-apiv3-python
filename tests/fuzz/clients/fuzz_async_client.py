@@ -22,7 +22,8 @@ warnings.simplefilter("ignore")
 logging.disable(logging.CRITICAL)
 
 with atheris.instrument_imports(include=["mailjet_rest"]):
-    from mailjet_rest.client import AsyncClient, _httpx2 as httpx2
+    from mailjet_rest.client import _httpx2 as httpx2
+    from mailjet_rest.client import AsyncClient
     from mailjet_rest.config import Config
     from mailjet_rest.errors import (
         ApiError,

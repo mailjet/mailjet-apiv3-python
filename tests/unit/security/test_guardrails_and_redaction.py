@@ -686,30 +686,30 @@ def test_security_guard_validation_orjson_fallback_and_idn_edges(monkeypatch: py
 
 def test_ssrf_post_init_mutation_and_redirect_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
     """Post-init api_url SSRF mutation and allow_redirects=True are blocked."""
-    client = Client(auth=("pub_key", "priv_key"))
-    client.config.api_url = "https://evil.example.com/"
-    with pytest.raises(ValueError, match="not permitted"):
-        client.api_call("GET", "https://evil.example.com/v3/REST/contact")
+    with Client(auth=("pub_key", "priv_key")) as client:
+        client.config.api_url = "https://evil.example.com/"
+        with pytest.raises(ValueError, match="not permitted"):
+            client.api_call("GET", "https://evil.example.com/v3/REST/contact")
 
-    clean_client = Client(auth=("pub_key", "priv_key"))
-    with pytest.raises(ValueError, match="Redirects are strictly disabled"):
-        clean_client.api_call("GET", "https://api.mailjet.com/v3/REST/contact", allow_redirects=True)
+    with Client(auth=("pub_key", "priv_key")) as clean_client:
+        with pytest.raises(ValueError, match="Redirects are strictly disabled"):
+            clean_client.api_call("GET", "https://api.mailjet.com/v3/REST/contact", allow_redirects=True)
 
-    with pytest.raises(ValueError, match="Redirects are strictly disabled"):
-        clean_client._execute_request(
-            "GET", "https://api.mailjet.com/v3/REST/contact", {}, None, None, 10, allow_redirects=True
-        )
+        with pytest.raises(ValueError, match="Redirects are strictly disabled"):
+            clean_client._execute_request(
+                "GET", "https://api.mailjet.com/v3/REST/contact", {}, None, None, 10, allow_redirects=True
+            )
 
-    redirect_resp = requests.Response()
-    redirect_resp.status_code = 302
-    monkeypatch.setattr(clean_client.session, "request", MagicMock(return_value=redirect_resp))
+        redirect_resp = requests.Response()
+        redirect_resp.status_code = 302
+        monkeypatch.setattr(clean_client.session, "request", MagicMock(return_value=redirect_resp))
 
-    with patch("sys.audit") as mock_audit:
-        res = clean_client._execute_request("GET", "https://api.mailjet.com/v3/REST/contact", {}, None, None, 10)
-        assert res.status_code == 302
-        mock_audit.assert_any_call(
-            "mailjet.security.unexpected_redirect", "https://api.mailjet.com/v3/REST/contact", 302
-        )
+        with patch("sys.audit") as mock_audit:
+            res = clean_client._execute_request("GET", "https://api.mailjet.com/v3/REST/contact", {}, None, None, 10)
+            assert res.status_code == 302
+            mock_audit.assert_any_call(
+                "mailjet.security.unexpected_redirect", "https://api.mailjet.com/v3/REST/contact", 302
+            )
 
 
 def test_redacting_filter_exc_info_exc_text_and_sensitive_keys() -> None:

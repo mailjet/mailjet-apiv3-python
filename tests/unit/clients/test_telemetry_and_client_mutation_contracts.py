@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from mailjet_rest.client import _httpx2
 from mailjet_rest.client import (
     AsyncClient,
     BaseClient,
     Client,
-    _httpx2,
     logging_handler,
     parse_response,
 )
