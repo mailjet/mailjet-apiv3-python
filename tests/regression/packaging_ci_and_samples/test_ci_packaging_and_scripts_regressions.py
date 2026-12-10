@@ -16,13 +16,7 @@ import pytest
 from tests.regression.conftest import REPO_ROOT
 
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10 fallback
-    try:
-        import tomli as tomllib
-    except ModuleNotFoundError:
-        tomllib = None  # type: ignore[assignment]
+import tomllib  # type: ignore[assignment]
 
 
 # ==========================================
@@ -55,7 +49,7 @@ def test_pre_commit_pip_audit_declares_sdk_runtime_and_optional_dependencies() -
     assert hook_match is not None
     hook_block = hook_match.group(0)
     assert "requests>=2.33.0" in hook_block
-    assert "httpx2>=2.0.0" in hook_block
+    assert "httpx2>=2.7.0" in hook_block
     assert "orjson>=3.10.0" in hook_block
 
 
@@ -77,11 +71,12 @@ def test_conda_meta_yaml_optional_httpx2_and_git_describe_tag() -> None:
 
     constrained_section = re.search(r"\n  run_constrained:\n(.*?)(?=\ntest:)", meta, flags=re.DOTALL)
     assert constrained_section is not None
-    assert "httpx2 >=2.0.0" in constrained_section.group(1)
+    assert "httpx2 >=2.7.0" in constrained_section.group(1)
+    assert "orjson >=3.10.0" in constrained_section.group(1)
 
     test_requires = re.search(r"\n  requires:\n(.*?)(?=\n  commands:)", meta, flags=re.DOTALL)
     assert test_requires is not None
-    assert "httpx2 >=2.0.0" in test_requires.group(1)
+    assert "httpx2 >=2.7.0" in test_requires.group(1)
 
     source_files = re.search(r"\n  source_files:\n(.*?)(?=\n  requires:)", meta, flags=re.DOTALL)
     assert source_files is not None

@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "macos-latest", "windows-latest"]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -79,10 +79,13 @@ jobs:
           pyright mailjet_rest
           slotscheck -m mailjet_rest
           python scripts/check_stubs.py --check
+          python scripts/check_codeql_hygiene.py
+          python scripts/verify_openapi_parity.py --allow-missing-specs
 
       - name: Run offline tests
         run: |
-          pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py --cov=mailjet_rest --cov-report=xml
+          pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py tests/integration/local_loopback tests/integration/contracts --cov=mailjet_rest --cov-report=xml --cov-report=json
+          python scripts/check_per_file_coverage.py --min-coverage 88.0
           python tests/test_boot.py
           pytest tests/test_perf.py
 
@@ -115,7 +118,7 @@ jobs:
       - name: Test sync-only install without httpx2 ([async])
         run: |
           pip uninstall -y httpx2
-          python -c "import mailjet_rest, mailjet_rest.client as c; assert mailjet_rest.Client is not None and c._httpx2 is None"
+          python -c "import mailjet_rest, mailjet_rest.client as c, mailjet_rest._httpx_compat as hc; assert mailjet_rest.Client is not None and hc.HAS_HTTPX2 is False and c._httpx2 is None"
           pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py
 
   arm64-native:
@@ -156,3 +159,33 @@ jobs:
 
       - name: Verify cold-boot import isolation
         run: python tests/test_boot.py
+
+  free-threaded:
+    name: Free-Threaded Python 3.14t (Sync Base)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.14t
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14t'
+          cache: 'pip'
+
+      - name: Install base sync package and pure-Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install pytest responses pyfakefs hypothesis
+
+      - name: Verify free-threaded interpreter and sync-only import
+        run: |
+          python -c "import sys, mailjet_rest; print('GIL enabled:', sys._is_gil_enabled()); assert mailjet_rest.Client is not None"
+
+      - name: Run offline test suite on Python 3.14t
+        run: |
+          pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py
+          python tests/test_boot.py
