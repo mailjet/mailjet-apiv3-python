@@ -110,14 +110,14 @@ def resolve_registry_route(
     path = route.path
     format_kwargs: dict[str, str] = {}
 
-    if "{id}" in path:  # ruff: ignore[missing-f-string-syntax]
+    if "{id}" in path:  # ruff: ignore[possibly-missing-f-string-prefix]
         if id_val is None:
             msg = f"Endpoint '{name}' requires an 'id' parameter."
             raise ValueError(msg)
         format_kwargs["id"] = SecurityGuard.sanitize_segment(id_val)
         id_val = None
 
-    if "{action_id}" in path:  # ruff: ignore[missing-f-string-syntax]
+    if "{action_id}" in path:  # ruff: ignore[possibly-missing-f-string-prefix]
         if action_id is None:
             msg = f"Endpoint '{name}' requires an 'action_id' parameter."
             raise ValueError(msg)
