@@ -6,6 +6,7 @@ We currently provide security updates for the active major version of the Mailje
 
 | Version  | Supported          |
 | -------- | ------------------ |
+| 1.11.x   | :white_check_mark: |
 | 1.10.x   | :white_check_mark: |
 | < 1.10.0 | :x:                |
 
@@ -40,3 +41,13 @@ This following information discusses the process the project follows in response
 Throughout the fix process, we will keep you up to speed with progress and notify you once a candidate patch is ready for verification.
 
 On release day, we will push the patch to our public repository, publish a GitHub Security Advisory (GHSA), obtain a CVE identifier, and issue an updated release on PyPI. We will explicitly mention which commits contain the fix to make downstream patching straightforward.
+
+## Transport Security & Post-Quantum Cryptography (CNSA 2.0 / PQC)
+
+In alignment with CNSA 2.0 and post-quantum TLS guidance, `mailjet-rest` hardens outbound TLS connections in `mailjet_rest.utils.transport_security` / `mailjet_rest.utils.guardrails` (`SecurityGuard.create_tls_context`, `SecureHTTPAdapter`, `Client`, and `AsyncClient`):
+
+- **Minimum TLS 1.2 & Hardened Ciphers:** `TLSv1_2` minimum protocol version, `OP_NO_COMPRESSION`, and an AEAD-first TLS 1.2 cipher suite (`ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!eNULL:!MD5:!3DES:!RC4:!SHA1:!kRSA`).
+- **Key-Exchange Group Prioritization:** When supported by the underlying Python/OpenSSL build (`SSLContext.get_groups()` / `SSLContext.set_groups()`), `PREFERRED_TLS_GROUPS_DEFAULT` prioritizes post-quantum ML-KEM hybrids and 384-bit+ curves (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `X448MLKEM1024`, `SecP256r1MLKEM768`, `secp384r1`, `secp521r1`, `X448`, `X25519`, `prime256v1`). Older OpenSSL builds gracefully no-op without calling single-curve `set_ecdh_curve`.
+- **Strict PQC / P-384 Mode:** Set `MAILJET_TLS_STRICT_PQC=1` or pass `allow_256bit_ecc=False` to `SecurityGuard.create_tls_context(allow_256bit_ecc=False)` to use `PREFERRED_TLS_GROUPS_STRICT`, omitting standalone 256-bit classical curves (`SecP256r1MLKEM768`, `X25519`, `prime256v1`).
+- **Custom `ssl_context` & Verification Enforcement:** Both `Client(..., ssl_context=...)` and `AsyncClient(..., ssl_context=...)` accept a custom stdlib `ssl.SSLContext`. `SecurityGuard.resolve_tls_verify()` strictly rejects `verify=False` and `verify=None` (CWE-295), and `SecureHTTPAdapter.cert_verify()` isolates custom CA/client-cert contexts per connection without mutating shared cached contexts.
+- **Webhook Verification Unaffected:** Mailjet webhook signature verification (`SecurityGuard.verify_webhook`, `mailjet_rest.webhooks`) uses symmetric HMAC-SHA256, which retains 128-bit+ quantum resistance against Grover's algorithm and is unaffected by ECC/asymmetric key-exchange deprecation.

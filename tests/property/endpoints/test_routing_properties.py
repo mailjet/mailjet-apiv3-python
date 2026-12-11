@@ -111,3 +111,66 @@ def test_property_url_traversal_prevention(id_val: Any, action_id: Any) -> None:
         assert "../" not in suffix
         assert "..\\" not in suffix
         assert "\x00" not in suffix
+
+
+@settings(max_examples=200)
+@given(
+    op_index=st.integers(min_value=0, max_value=176),
+    param_suffix=st.text(min_size=1, max_size=12, alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-"),
+    filter_limit=st.integers(min_value=1, max_value=1000),
+)
+def test_property_openapi_177_operations_url_and_sync_async_parity(
+    op_index: int,
+    param_suffix: str,
+    filter_limit: int,
+) -> None:
+    """INVARIANT: Every OpenAPI manifest operation builds identical, valid HTTPS URLs on Client and AsyncClient."""
+    import json
+    from pathlib import Path
+
+    from mailjet_rest import AsyncClient
+    from mailjet_rest._httpx_compat import HAS_HTTPX2
+    from mailjet_rest.utils.routing import cast_query_param
+
+    manifest_path = (
+        Path(__file__).resolve().parents[2] / "integration" / "fixtures" / "openapi_operations_manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    contracts: dict[str, dict[str, Any]] = manifest["route_contracts"]
+    all_ops: list[tuple[str, str, dict[str, Any]]] = []
+    for spec_key in ("openapi_mailjet_paths", "openapi_passport_paths"):
+        for oa_path, meta in manifest[spec_key].items():
+            candidates = [(n, c) for n, c in contracts.items() if oa_path in c["openapi_paths"]]
+            candidates.sort(
+                key=lambda item: (
+                    item[1]["deprecated_replacement"] is not None,
+                    oa_path.startswith("/v1/") and item[1]["version"] != "v1",
+                    item[0],
+                )
+            )
+            route_name, contract = candidates[0]
+            all_ops.extend((route_name, method, contract) for method in meta["methods"])
+
+    route_name, _method, contract = all_ops[op_index % len(all_ops)]
+    id_val = param_suffix if "{id}" in contract["path"] else None
+    action_id = f"act_{param_suffix}" if "{action_id}" in contract["path"] else None
+    assert cast_query_param(0, [str(filter_limit)]) == filter_limit
+
+    with Client(auth=("pub", "priv")) as sync_client, warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        sync_ep = getattr(sync_client, route_name)
+        sync_url = sync_ep._build_url(id_val=id_val, action_id=action_id)
+        parsed = urlparse(sync_url)
+        assert parsed.scheme == "https"
+        assert parsed.netloc == "api.mailjet.com"
+
+        if HAS_HTTPX2:
+            async_client = AsyncClient(auth=("pub", "priv"))
+            try:
+                async_ep = getattr(async_client, route_name)
+                async_url = async_ep._build_url(id_val=id_val, action_id=action_id)
+                assert sync_url == async_url
+            finally:
+                import asyncio
+
+                asyncio.run(async_client.aclose())
