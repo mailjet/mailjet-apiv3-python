@@ -63,12 +63,12 @@ __all__ = [
 # Consolidated SDK Types & Constants
 # ==========================================
 
-ApiVersion: TypeAlias = Literal["v1", "v3", "v3.1", "v4"] | str  # ruff: ignore[redundant-literal-union]
+ApiVersion: TypeAlias = Literal["v1", "v3", "v3.1", "v4"] | str  # ruff: ignore[literal-union-with-supertype]
 TimeoutType: TypeAlias = int | float | tuple[int | float, int | float] | None
 HttpMethod: TypeAlias = Literal["GET", "POST", "PUT", "DELETE"]
 AutoIdempotencyMode: TypeAlias = Literal["fingerprint", "uuid4", "off"]
 TrackingMode: TypeAlias = Literal["enabled", "disabled"]
-TemplateContentType: TypeAlias = Literal["D", "P", "A"] | str  # ruff: ignore[redundant-literal-union]
+TemplateContentType: TypeAlias = Literal["D", "P", "A"] | str  # ruff: ignore[literal-union-with-supertype]
 ContactListAction: TypeAlias = Literal["addforce", "addnoforce", "remove", "unsub"]
 WebhookEventType: TypeAlias = Literal["sent", "open", "click", "bounce", "spam", "blocked", "unsub"]
 WebhookStatus: TypeAlias = Literal["alive", "dead"]
