@@ -978,3 +978,28 @@ def test_telemetry_and_redacting_filter_integration(
     assert any(
         "CustomID=sync-trace-9" in r.getMessage() and "TemplateID=321" in r.getMessage() for r in sync_capture.records
     )
+
+
+def test_redacting_filter_format_string_and_mapping_integration() -> None:
+    """Verify RedactingFilter scrubs %-formatted secrets and MappingProxyType payloads end-to-end."""
+    from types import MappingProxyType
+
+    from mailjet_rest.utils.guardrails import RedactingFilter
+
+    log_capture = _ListHandler()
+    test_logger = logging.getLogger("mailjet_rest.test_gr_integration")
+    test_logger.handlers.clear()
+    test_logger.propagate = False
+    test_logger.setLevel(logging.INFO)
+    test_logger.addFilter(RedactingFilter())
+    test_logger.addHandler(log_capture)
+    try:
+        test_logger.info("Authorization: Bearer %s", "RAW_INTEGRATION_SECRET")
+        test_logger.info(MappingProxyType({"password": "integration_pw", "status": "ok"}))  # pragma: allowlist secret
+    finally:
+        test_logger.handlers.clear()
+        test_logger.filters.clear()
+
+    assert len(log_capture.records) == 2
+    assert "RAW_INTEGRATION_SECRET" not in log_capture.records[0].getMessage()
+    assert "integration_pw" not in log_capture.records[1].getMessage()

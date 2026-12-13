@@ -99,7 +99,8 @@ def _get_secret_pattern() -> re.Pattern[str]:
         re.Pattern[str]: The compiled regex pattern for detecting secrets.
     """
     return re.compile(
-        r"(?i)(Authorization|api[_-]key|api[_-]secret|token)((?:\s*[:='\"\]]+\s*|\s+)(?:(?:Bearer|Basic|Token)\s+)?)([^\s'\"\}\]]{1,200})"
+        r"(?i)(Authorization|api[_-]key|api[_-]secret|apikey|password|passwd|pwd|secret|token)"
+        r"((?:\s*[:='\"\]]+\s*|\s+)(?:(?:Bearer|Basic|Token)\s+)?)([^\s'\"\}\]]{1,200})"
     )
 
 
@@ -109,6 +110,11 @@ _SECRET_SENTINELS: Final[tuple[str, ...]] = (
     "api-key",
     "api_secret",
     "api-secret",
+    "apikey",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
     "token",
 )
 
@@ -228,7 +234,7 @@ class RedactingFilter(logging.Filter):
         return self._redact_str_fast(str_val)
 
     def _redact_collection(self, data: Any, depth: int) -> Any:
-        if isinstance(data, dict):
+        if isinstance(data, Mapping):
             return {
                 k: ("********" if self._is_sensitive_key(k, v) else self._deep_redact(v, depth + 1))
                 for k, v in data.items()
@@ -279,13 +285,34 @@ class RedactingFilter(logging.Filter):
         has_exc = record.exc_text is not None or record.exc_info is not None
         has_extras = any(attr not in self._STANDARD_ATTRS for attr in record.__dict__)
 
-        if isinstance(record.msg, str) and _may_contain_secret(record.msg):
-            record.msg = self._redact_str(record.msg)
-        elif not has_args and not has_exc and not has_extras:
-            return None
+        if isinstance(record.msg, str):
+            if _may_contain_secret(record.msg):
+                record.msg = self._redact_str(record.msg)
+            elif not has_args and not has_exc and not has_extras:
+                return None
+        else:
+            record.msg = self._deep_redact(record.msg)
         return has_args, has_extras, has_exc
 
     def _scrub_record(self, record: logging.LogRecord) -> None:
+        if (
+            isinstance(record.msg, str)
+            and isinstance(record.args, (dict, tuple))
+            and bool(record.args)
+            and _may_contain_secret(record.msg)
+            and "%" in record.msg
+        ):
+            record.args = self._deep_redact(record.args)
+            with contextlib.suppress(Exception):
+                rendered = record.getMessage()
+                record.msg = self._redact_str_fast(rendered)
+                record.args = ()
+            if any(attr not in self._STANDARD_ATTRS for attr in record.__dict__):
+                self._redact_extra_attrs(record)
+            if record.exc_text is not None or record.exc_info is not None:
+                self._redact_exc_info(record)
+            return
+
         flags = self._redact_msg_and_collect_flags(record)
         if flags is None:
             return
