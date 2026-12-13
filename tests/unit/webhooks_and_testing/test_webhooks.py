@@ -207,12 +207,17 @@ def test_verify_webhook_payload_and_parse_event_and_batch() -> None:
     now_ts = int(time.time())
     single_bytes = b'{"event":"sent","MessageID":101,"time":1700000000}'
     single_sig = _sign_hex(secret, single_bytes)
+    signed_ts_sig = _sign_hex(secret, f"{now_ts}.".encode("ascii") + single_bytes)
 
     assert (
         verify_webhook_payload(
             single_bytes,
             secret,
-            headers={"x-mailjet-signature": f"sha256={single_sig}", "X-Mailjet-Timestamp": str(now_ts)},
+            headers={
+                "x-mailjet-signature": f"sha256={signed_ts_sig}",
+                "X-Mailjet-Timestamp": str(now_ts),
+            },
+            signed_timestamp=True,
         )
         is True
     )
@@ -220,7 +225,10 @@ def test_verify_webhook_payload_and_parse_event_and_batch() -> None:
     assert verify_webhook_payload(single_bytes, secret, headers={}) is False
     assert (
         verify_webhook_payload(
-            single_bytes, secret, headers={"X-Mailjet-Signature": single_sig, "X-Mailjet-Timestamp": "not-int"}
+            single_bytes,
+            secret,
+            headers={"X-Mailjet-Signature": signed_ts_sig, "X-Mailjet-Timestamp": "not-int"},
+            signed_timestamp=True,
         )
         is False
     )
@@ -270,13 +278,26 @@ def test_webhook_event_from_dict_and_payload_decode_errors() -> None:
     assert ev_obj.message_id == 42
 
     secret = "whsec_edge"  # pragma: allowlist secret
+    now_ts = int(time.time())
+    edge_payload = b'{"event":"sent"}'
+    edge_ts_sig = _sign_hex(secret, f"{now_ts}.".encode("ascii") + edge_payload)
     assert (
         verify_webhook_payload(
-            b'{"event":"sent"}',
+            edge_payload,
             secret,
-            headers={"X-Mailjet-Signature": _sign_hex(secret, b'{"event":"sent"}'), "X-Mailjet-Timestamp": "   "},
+            headers={"X-Mailjet-Signature": edge_ts_sig, "X-Mailjet-Timestamp": f"  {now_ts}  "},
+            signed_timestamp=True,
         )
         is True
+    )
+    assert (
+        verify_webhook_payload(
+            edge_payload,
+            secret,
+            headers={"X-Mailjet-Signature": edge_ts_sig, "X-Mailjet-Timestamp": "   "},
+            signed_timestamp=True,
+        )
+        is False
     )
 
     with pytest.raises(WebhookVerificationError, match="surrogates"):
@@ -291,3 +312,109 @@ def test_webhook_event_from_dict_and_payload_decode_errors() -> None:
         parse_webhook_event(b"123")
     with pytest.raises(WebhookVerificationError, match="must be a JSON object"):
         parse_webhook_batch(b"[123]")
+
+
+def test_webhook_payload_timestamp_auth_caller_config_and_pii_repr() -> None:
+    """Spec §S3 (EARS AC-11, AC-12): W1-W4 timestamp auth, caller errors, PII repr, and size cap."""
+    secret = "whsec_s3_test"  # pragma: allowlist secret
+    payload = b'{"event":"sent","MessageID":55}'
+    raw_sig = _sign_hex(secret, payload)
+    now_ts = int(time.time())
+    ts_sig = _sign_hex(secret, f"{now_ts}.".encode("ascii") + payload)
+
+    # W1: signed_timestamp=False ignores unauthenticated timestamp headers (stale or malformed)
+    assert (
+        verify_webhook_payload(
+            payload,
+            secret,
+            headers={"X-Mailjet-Signature": raw_sig, "X-Mailjet-Timestamp": "1"},
+            signed_timestamp=False,
+        )
+        is True
+    )
+    assert (
+        verify_webhook_payload(
+            payload,
+            secret,
+            headers={"X-Mailjet-Signature": raw_sig, "X-Mailjet-Timestamp": "garbage"},
+            signed_timestamp=False,
+        )
+        is True
+    )
+
+    # W1 & W4: signed_timestamp=True with missing X-Mailjet-Timestamp returns False (no ValueError)
+    assert (
+        verify_webhook_payload(
+            payload,
+            secret,
+            headers={"X-Mailjet-Signature": ts_sig},
+            signed_timestamp=True,
+        )
+        is False
+    )
+
+    # W4: Caller configuration bugs raise ValueError/TypeError instead of returning False
+    for bad_secret in ("", "   "):  # pragma: allowlist secret
+        with pytest.raises(ValueError, match="webhook_secret must be a non-empty string"):
+            verify_webhook_payload(payload, bad_secret, headers={"X-Mailjet-Signature": raw_sig})
+    with pytest.raises(ValueError, match="max_age_seconds must be a non-negative integer"):
+        verify_webhook_payload(
+            payload,
+            secret,
+            headers={"X-Mailjet-Signature": raw_sig},
+            max_age_seconds=-1,
+        )
+    with pytest.raises(TypeError, match="webhook_secret must be str"):
+        verify_webhook_payload(payload, 123, headers={"X-Mailjet-Signature": raw_sig})  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="signed_timestamp must be bool"):
+        verify_webhook_payload(
+            payload,
+            secret,
+            headers={"X-Mailjet-Signature": raw_sig},
+            signed_timestamp="yes",  # type: ignore[arg-type]
+        )
+    with pytest.raises(TypeError, match="timestamp_unix must be int or None"):
+        verify_webhook_payload(
+            payload,
+            secret,
+            headers={"X-Mailjet-Signature": raw_sig},
+            timestamp_unix="100",  # type: ignore[arg-type]
+        )
+
+    # W2: WebhookEvent hides PII email and raw dict in repr, keeps hash() and email inequality
+    event_a = WebhookEvent.from_dict(
+        {"event": "open", "time": 1700000000, "email": "alice@example.com", "MessageID": 99},
+    )
+    event_b = WebhookEvent.from_dict(
+        {"event": "open", "time": 1700000000, "email": "bob@example.com", "MessageID": 99},
+    )
+    event_a_dup = WebhookEvent.from_dict(
+        {"event": "open", "time": 1700000000, "email": "alice@example.com", "MessageID": 99},
+    )
+    rendered = repr(event_a)
+    assert "alice@example.com" not in rendered
+    assert "email=" not in rendered
+    assert "raw=" not in rendered
+    assert type(event_a.raw) is dict
+    assert event_a != event_b
+    assert event_a == event_a_dup
+    assert isinstance(hash(event_a), int)
+    assert hash(event_a) == hash(event_a_dup)
+
+    # W3: Size cap enforced in verify_webhook_signature and pre-copy/pre-encode in payload helpers
+    oversized_bytes = b"a" * (MAX_WEBHOOK_PAYLOAD_BYTES + 1)
+    assert verify_webhook_signature(oversized_bytes, "0" * 64, secret) is False
+    assert verify_webhook_payload(memoryview(oversized_bytes), secret, signature=raw_sig) is False
+    assert verify_webhook_payload(bytearray(oversized_bytes), secret, signature=raw_sig) is False
+    assert (
+        verify_webhook_payload(
+            "a" * (MAX_WEBHOOK_PAYLOAD_BYTES + 1),
+            secret,
+            signature=raw_sig,
+        )
+        is False
+    )
+    # Multi-byte UTF-8 string whose char len <= MAX_WEBHOOK_PAYLOAD_BYTES but UTF-8 bytes > limit
+    multibyte_str = "€" * ((MAX_WEBHOOK_PAYLOAD_BYTES // 3) + 2)
+    assert len(multibyte_str) <= MAX_WEBHOOK_PAYLOAD_BYTES
+    assert verify_webhook_payload(multibyte_str, secret, signature=raw_sig) is False

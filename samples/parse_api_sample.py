@@ -6,7 +6,7 @@ import json
 import os
 from typing import Any
 
-from mailjet_rest import Client, Config, MockMailjetClient
+from mailjet_rest import ApiError, Client, Config, MockMailjetClient
 
 
 def _get_client(*, dry_run: bool = False) -> Client:
@@ -20,7 +20,7 @@ def _get_client(*, dry_run: bool = False) -> Client:
 def basic_setup(client: Client | MockMailjetClient | None = None) -> Any:
     """POST / PUT https://api.mailjet.com/v3/REST/parseroute."""
     active_client = client or _get_client()
-    data = {"Url": "https://www.mydomain.com/mj_parse.php"}
+    data = {"Url": "https://example.invalid/mj_parse.php"}
 
     get_resp = active_client.parseroute.get()
     if get_resp.status_code == 200 and get_resp.json().get("Data"):
@@ -37,16 +37,32 @@ if __name__ == "__main__":
                 "parseroute",
                 method="POST",
                 status_code=201,
-                payload={"Count": 1, "Total": 1, "Data": [{"ID": 10, "Url": "https://www.mydomain.com/mj_parse.php"}]},
+                payload={
+                    "Count": 1,
+                    "Total": 1,
+                    "Data": [{"ID": 10, "Url": "https://example.invalid/mj_parse.php"}],
+                },
             )
             result = basic_setup(client=mock_client)
             print(f"[offline mock] parseroute status: {result.status_code}")
         raise SystemExit(0)
 
     with _get_client() as mailjet30:
-        result = basic_setup(client=mailjet30)
-        print(f"Status Code: {result.status_code}")
+        created_route_id: int | None = None
         try:
-            print(json.dumps(result.json(), indent=4))
-        except ValueError:
-            print(result.text)
+            result = basic_setup(client=mailjet30)
+            if result.status_code == 201 and result.json().get("Data"):
+                raw_id = result.json()["Data"][0].get("ID")
+                if isinstance(raw_id, int):
+                    created_route_id = raw_id
+            print(f"Status Code: {result.status_code}")
+            try:
+                print(json.dumps(result.json(), indent=4))
+            except ValueError:
+                print(result.text)
+        finally:
+            if created_route_id is not None:
+                try:
+                    mailjet30.parseroute.delete(id=created_route_id)
+                except ApiError as exc:
+                    print(f"Cleanup skipped for parseroute {created_route_id}: {exc}")

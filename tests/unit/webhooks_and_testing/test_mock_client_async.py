@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import threading
 import types
 from typing import Any
 
@@ -312,5 +314,78 @@ def test_mock_stream_iterator_aiter_bytes_and_aiter_lines() -> None:
         lines = [ln async for ln in stream.aiter_lines()]
         assert b"".join(chunks) == b'{"ID":10}\n'
         assert lines == ['{"ID":10}']
+
+    asyncio.run(_run())
+
+
+def test_mock_mailjet_client_async_parity_thread_safety_and_lifecycle() -> None:
+    """EARS AC-13 async parity: T1, T2, T3, T4 (aclose, max_items=0), T5, T6, T9."""
+
+    async def _run() -> None:
+        amc = MockMailjetClient()
+        assert not hasattr(amc, "__dict__")
+        assert amc.closed is False
+
+        # T1: Misspelled/unknown assert* raises AttributeError
+        for bad_attr in ("assert_called_with", "assret_once", "as_ert_called".replace("_ert", "ert")):
+            with pytest.raises(AttributeError, match=bad_attr):
+                _ = getattr(amc, bad_attr)
+
+        # T3 & T6: Deepcopy isolation and case-insensitive slotted headers
+        nested_payload: dict[str, Any] = {"Data": [{"ID": 7, "Tags": ["a"]}]}
+        amc.queue_response(status_code=200, payload=nested_payload, headers={"X-Request-Id": "req-1"})
+        nested_payload["Data"][0]["Tags"].append("mutated-input")
+        resp = await amc.contact.get()
+        assert not hasattr(resp.headers, "__dict__")
+        assert resp.headers["x-request-id"] == "req-1"
+        assert resp.headers["X-REQUEST-ID"] == "req-1"
+        body = resp.json()
+        body["Data"][0]["Tags"].append("mutated-output")
+        assert resp.json()["Data"] == [{"ID": 7, "Tags": ["a"]}]
+
+        # T4: max_items=0 records 0 requests; aclose() exhausts async stream iterator
+        amc.reset()
+        zero_stream = amc.contact.stream(max_items=0)
+        assert [item async for item in zero_stream] == []
+        assert amc.sent_requests == []
+
+        amc.queue_response(status_code=200, payload={"Data": [{"ID": 1}, {"ID": 2}]})
+        async with contextlib.aclosing(amc.contact.stream()) as astream:
+            first_item = await anext(astream)
+            assert first_item == {"ID": 1}
+        assert [item async for item in astream] == []
+        assert [ln async for ln in astream.aiter_lines()] == []
+        assert [ch async for ch in astream.aiter_bytes()] == []
+
+        # T5: Method normalization across set_route_response, __call__, and calls_for
+        amc.set_route_response("send", method="post", status_code=201, payload={"sent": True})  # type: ignore[arg-type]
+        post_res = await amc.send("post", data={"Messages": []})  # type: ignore[arg-type]
+        assert post_res.status_code == 201
+        assert len(amc.calls_for("send", "post")) == 1
+        assert len(amc.calls_for("send", "POST")) == 1
+
+        # T9: Async close / __aenter__ / __aexit__ / reset closed state tracking
+        await amc.aclose()
+        assert amc.closed is True
+        async with amc:
+            assert amc.closed is False
+        assert amc.closed is True
+        amc.reset()
+        assert amc.closed is False
+
+        # T2: Concurrent async tasks + background thread sharing MockMailjetClient safely
+        for i in range(16):
+            amc.queue_response(status_code=200, payload={"idx": i})
+
+        def _bg_thread() -> None:
+            for j in range(8):
+                amc.contact.create(data={"bg": j})
+
+        bg = threading.Thread(target=_bg_thread)
+        bg.start()
+        await asyncio.gather(*(amc.send_v31.create(data={"fg": k}) for k in range(8)))
+        bg.join()
+        assert len(amc.sent_requests) == 16
+        assert amc.queued_responses == []
 
     asyncio.run(_run())

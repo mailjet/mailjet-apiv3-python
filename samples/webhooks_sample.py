@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import secrets
 import time
 from typing import Any
 
@@ -34,7 +35,7 @@ def setup_webhook(client: Client | MockMailjetClient | None = None) -> Any:
     """POST https://api.mailjet.com/v3/REST/eventcallbackurl."""
     data = {
         "EventType": "open",
-        "Url": "https://www.mydomain.com/webhook",
+        "Url": "https://example.invalid/webhook",
         "Status": "alive",
     }
     return (client or _get_client()).eventcallbackurl.create(data=data)
@@ -52,7 +53,7 @@ def get_webhook(webhook_id: int, client: Client | MockMailjetClient | None = Non
 
 def update_webhook(
     webhook_id: int,
-    url: str = "https://www.mydomain.com/webhook-v2",
+    url: str = "https://example.invalid/webhook-v2",
     client: Client | MockMailjetClient | None = None,
 ) -> Any:
     """PUT https://api.mailjet.com/v3/REST/eventcallbackurl/{id}."""
@@ -74,16 +75,37 @@ def verify_webhook_demo() -> bool:
         bool: ``True`` when signature, payload, single/batch parsing, and guardrails succeed.
     """
     payload = b'{"event":"open","time":1700000000,"MessageID":123456,"email":"pilot@mailjet.com"}'
-    demo_secret = "demo_signing_key"  # pragma: allowlist secret
+    demo_secret = secrets.token_hex(16)
     sig = hmac.new(demo_secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
     now_ts = int(time.time())
+    signed_ts_sig = hmac.new(
+        demo_secret.encode("utf-8"),
+        f"{now_ts}.".encode("ascii") + payload,
+        hashlib.sha256,
+    ).hexdigest()
 
-    valid = verify_webhook_signature(payload, sig, demo_secret, timestamp_unix=now_ts, max_age_seconds=300)
-    expired = verify_webhook_signature(payload, sig, demo_secret, timestamp_unix=now_ts - 3600, max_age_seconds=300)
+    valid = verify_webhook_signature(
+        payload,
+        sig,
+        demo_secret,
+        timestamp_unix=now_ts,
+        max_age_seconds=300,
+    )
+    expired = verify_webhook_signature(
+        payload,
+        sig,
+        demo_secret,
+        timestamp_unix=now_ts - 3600,
+        max_age_seconds=300,
+    )
     payload_ok = verify_webhook_payload(
         payload,
         demo_secret,
-        headers={"X-Mailjet-Signature": f"sha256={sig}", "X-Mailjet-Timestamp": str(now_ts)},
+        headers={
+            "X-Mailjet-Signature": f"sha256={signed_ts_sig}",
+            "X-Mailjet-Timestamp": str(now_ts),
+        },
+        signed_timestamp=True,
     )
     single_event = parse_webhook_event(
         payload,
@@ -148,6 +170,8 @@ if __name__ == "__main__":
             print(f"setup_webhook: {result.status_code}")
             if result.status_code == 201 and result.json().get("Data"):
                 wid = result.json()["Data"][0]["ID"]
-                print(f"get_webhook: {get_webhook(wid, client=mailjet30).status_code}")
-                print(f"update_webhook: {update_webhook(wid, client=mailjet30).status_code}")
-                print(f"delete_webhook: {delete_webhook(wid, client=mailjet30).status_code}")
+                try:
+                    print(f"get_webhook: {get_webhook(wid, client=mailjet30).status_code}")
+                    print(f"update_webhook: {update_webhook(wid, client=mailjet30).status_code}")
+                finally:
+                    print(f"delete_webhook: {delete_webhook(wid, client=mailjet30).status_code}")

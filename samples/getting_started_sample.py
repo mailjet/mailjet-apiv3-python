@@ -14,9 +14,6 @@ from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder, TemplateCo
 from mailjet_rest.errors import MailjetApiError
 
 
-logging.getLogger("mailjet_rest.client").setLevel(logging.CRITICAL)
-
-
 def _get_client(version: str = "v3", *, dry_run: bool = False) -> Client:
     """Create a Mailjet Client lazily from environment credentials."""
     return Client(
@@ -100,7 +97,11 @@ def retrieve_statistic(client: Client | MockMailjetClient | None = None) -> Any:
 def setup_webhook(client: Client | MockMailjetClient | None = None) -> Any:
     """Create or update the open-event webhook callback URL."""
     active_client = client or _get_client("v3")
-    data = {"EventType": "open", "Url": f"https://www.mydomain.com/webhook_{uuid.uuid4().hex[:6]}", "Status": "alive"}
+    data = {
+        "EventType": "open",
+        "Url": f"https://example.invalid/webhook_{uuid.uuid4().hex[:6]}",
+        "Status": "alive",
+    }
 
     get_webhook = active_client.eventcallbackurl.get(filters={"EventType": "open"})
     if get_webhook.status_code == 200 and get_webhook.json().get("Data"):
@@ -113,7 +114,7 @@ def setup_webhook(client: Client | MockMailjetClient | None = None) -> Any:
 def setup_parse_api(client: Client | MockMailjetClient | None = None) -> Any:
     """Create or update the inbound Parse API route."""
     active_client = client or _get_client("v3")
-    data = {"Url": f"https://www.mydomain.com/mj_parse_{uuid.uuid4().hex[:6]}.php"}
+    data = {"Url": f"https://example.invalid/mj_parse_{uuid.uuid4().hex[:6]}.php"}
     get_parse = active_client.parseroute.get()
     if get_parse.status_code == 200 and get_parse.json().get("Data"):
         p_id = get_parse.json()["Data"][0]["ID"]
@@ -161,11 +162,18 @@ def update_template_content(client: Client | MockMailjetClient | None = None) ->
 
 
 if __name__ == "__main__":
+    logging.getLogger("mailjet_rest.client").setLevel(logging.CRITICAL)
     if not os.environ.get("MJ_APIKEY_PUBLIC") or not os.environ.get("MJ_APIKEY_PRIVATE"):
         dry_cfg = Config(version="v3.1", dry_run=True, user_agent="getting-started-sample/1.0")
         print(f"[offline dry-run] Config: {dry_cfg!r}")
         with MockMailjetClient() as mock_client:
-            for fn in (send_messages, send_messages_with_builder, retrieve_statistic, setup_webhook, setup_parse_api):
+            for fn in (
+                send_messages,
+                send_messages_with_builder,
+                retrieve_statistic,
+                setup_webhook,
+                setup_parse_api,
+            ):
                 res = fn(client=mock_client)
                 print(f"[offline mock] {fn.__name__}: {res.status_code}")
         raise SystemExit(0)
@@ -185,9 +193,28 @@ if __name__ == "__main__":
             (update_template_content, mailjet30),
         ]
 
-        for f, cli in steps:
-            try:
-                r = f(client=cli)
-                print(f"{f.__name__}: {r.status_code if hasattr(r, 'status_code') else r}")
-            except MailjetApiError as exc:
-                print(f"{f.__name__} failed: {exc}")
+        created_resources: list[tuple[str, Any, int]] = []
+        try:
+            for f, cli in steps:
+                try:
+                    r = f(client=cli)
+                    print(f"{f.__name__}: {r.status_code if hasattr(r, 'status_code') else r}")
+                    if getattr(r, "status_code", 0) == 201 and r.json().get("Data"):
+                        rid = r.json()["Data"][0].get("ID")
+                        if isinstance(rid, int):
+                            if f is setup_webhook:
+                                created_resources.append(
+                                    ("eventcallbackurl", cli.eventcallbackurl, rid),
+                                )
+                            elif f is setup_parse_api:
+                                created_resources.append(("parseroute", cli.parseroute, rid))
+                            elif f is create_segmentation_filter:
+                                created_resources.append(("contactfilter", cli.contactfilter, rid))
+                except MailjetApiError as exc:
+                    print(f"{f.__name__} failed: {exc}")
+        finally:
+            for resource_name, endpoint, resource_id in reversed(created_resources):
+                try:
+                    endpoint.delete(id=resource_id)
+                except MailjetApiError as exc:
+                    print(f"cleanup {resource_name} {resource_id} skipped: {exc}")

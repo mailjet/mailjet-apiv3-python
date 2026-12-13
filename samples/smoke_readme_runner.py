@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import logging
 import os
+import secrets
 import time
 import uuid
 from collections.abc import Callable
@@ -33,11 +34,6 @@ from mailjet_rest.builders import MessageBuilder, SendPayloadBuilder
 from mailjet_rest.utils.guardrails import SecurityGuard
 
 
-logging.getLogger("urllib3").setLevel(logging.WARNING)
-logging.getLogger("mailjet_rest.client").setLevel(logging.DEBUG)
-logging.basicConfig(format="%(levelname)s - %(message)s")
-
-
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise RuntimeError(message)
@@ -50,24 +46,21 @@ def section(title: str) -> None:
 
 def safe_cleanup(action: Callable[..., Any], name: str, **kwargs: Any) -> None:
     """Execute a cleanup action without failing on permission (401) or consistency (404) errors."""
+    client_logger = logging.getLogger("mailjet_rest.client")
+    old_level = client_logger.level
+    client_logger.setLevel(logging.CRITICAL)
     try:
-        client_logger = logging.getLogger("mailjet_rest.client")
-        old_level = client_logger.level
-        client_logger.setLevel(logging.CRITICAL)
-
         res = action(**kwargs)
-
-        client_logger.setLevel(old_level)
-
         if res.status_code in (200, 204):
             print(f"[OK] CLEANUP: {name} deleted successfully.")
-
     except MailjetAuthError:
         print(f"[WARN] CLEANUP: {name} skipped (Permission denied: Operation not allowed).")
     except DoesNotExistError:
         print(f"[WARN] CLEANUP: {name} skipped (Not found: likely eventual consistency delay).")
     except Exception as exc:
         print(f"[FAIL] CLEANUP: {name} raised unexpected exception: {exc}")
+    finally:
+        client_logger.setLevel(old_level)
 
 
 async def _verify_mock_async_stream(mock_client: MockMailjetClient) -> list[dict[str, Any]]:
@@ -103,10 +96,13 @@ def run_offline_v111_smoke() -> None:
         mock_client.reset()
         _require(len(mock_client.sent_requests) == 0, "reset() should clear sent_requests.")
 
-    secret = "smoke_webhook_secret"  # pragma: allowlist secret
+    secret = secrets.token_hex(16)
     single_payload = b'{"event":"sent","time":1700000000,"MessageID":42,"email":"pilot@mailjet.com"}'
     single_sig = hmac.new(secret.encode("utf-8"), single_payload, hashlib.sha256).hexdigest()
-    _require(not verify_webhook_signature(b"{}", "0" * 64, secret), "Rejected invalid digest.")
+    _require(
+        not verify_webhook_signature(b"{}", "0" * 64, secret),
+        "Expected invalid webhook signature to be rejected.",
+    )
     _require(
         verify_webhook_payload(single_payload, secret, {"X-Mailjet-Signature": f"sha256={single_sig}"}),
         "verify_webhook_payload failed.",
@@ -370,4 +366,7 @@ def run_readme_tests() -> None:
 
 
 if __name__ == "__main__":
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+    logging.getLogger("mailjet_rest.client").setLevel(logging.DEBUG)
+    logging.basicConfig(format="%(levelname)s - %(message)s")
     run_readme_tests()
