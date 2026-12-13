@@ -23,11 +23,11 @@ STAGES=(
 )
 
 harvest_recommended_dict() {
-    python scripts/harvest_fuzzer_dict.py --local --write --logs-dir logs
+    "${PYTHON:-python3}" scripts/harvest_fuzzer_dict.py --local --write --logs-dir logs
 }
 
 # Pre-seed dictionary before stage 1
-python scripts/harvest_fuzzer_dict.py --sync-routes --write
+"${PYTHON:-python3}" scripts/harvest_fuzzer_dict.py --sync-routes --write
 
 for stage in "${STAGES[@]}"; do
     IFS=":" read -r max_len duration filter <<< "$stage"

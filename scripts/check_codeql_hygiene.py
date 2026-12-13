@@ -481,6 +481,8 @@ def _check_cfl_dockerfile(dockerfile: Path) -> list[HygieneFinding]:
     findings: list[HygieneFinding] = []
     for idx, line in enumerate(dockerfile.read_text(encoding="utf-8").splitlines(), start=1):
         stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
         if stripped.upper().startswith("FROM ") and not _DOCKER_FROM_PINNED_RE.match(stripped):
             findings.append(
                 HygieneFinding(

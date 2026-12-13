@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install zizmor
-        run: pip install zizmor
+        run: pip install "zizmor==1.32.0"
       - name: Run zizmor
         run: zizmor .github/workflows/
 

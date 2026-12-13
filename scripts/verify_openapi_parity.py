@@ -104,10 +104,14 @@ BUILTIN_OPENAPI_MANIFEST: Final[tuple[ManifestProbe, ...]] = (
 )
 
 _REQUIRED_PUBLIC_EXPORTS: Final[tuple[str, ...]] = (
+    "HAS_HTTPX2",
+    "MAX_WEBHOOK_PAYLOAD_BYTES",
+    "ActionDeniedError",
     "ApiError",
     "ApiRateLimitError",
     "AsyncClient",
     "AsyncEndpoint",
+    "AuthorizationError",
     "Client",
     "Config",
     "CriticalApiError",
@@ -115,12 +119,19 @@ _REQUIRED_PUBLIC_EXPORTS: Final[tuple[str, ...]] = (
     "Endpoint",
     "MailjetApiError",
     "MailjetAuthError",
+    "MailjetNetworkError",
     "MockEndpoint",
     "MockMailjetClient",
     "MockResponse",
     "TimeoutError",
     "ValidationError",
+    "WebhookEvent",
+    "WebhookEventPayload",
+    "WebhookVerificationError",
     "get_version",
+    "parse_webhook_batch",
+    "parse_webhook_event",
+    "verify_webhook_payload",
     "verify_webhook_signature",
 )
 

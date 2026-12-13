@@ -523,7 +523,7 @@ def test_fuzz_jitter_retry_asserts_math_isfinite() -> None:
 def test_all_fuzz_targets_document_empty_except_pass_handlers() -> None:
     """CodeQL #85/#86 (py/empty-except): every except ...: pass in tests/fuzz/**/fuzz_*.py must include a rationale comment."""
     fuzz_files = sorted((REPO_ROOT / "tests" / "fuzz").rglob("fuzz_*.py"))
-    assert len(fuzz_files) == 36
+    assert len(fuzz_files) == 37
     uncommented: list[str] = []
     for fuzz_file in fuzz_files:
         source = fuzz_file.read_text(encoding="utf-8")

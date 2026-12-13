@@ -23,7 +23,7 @@ jobs:
           python-version: "3.13"
           cache: 'pip'
       - run: python -m pip install --upgrade pip
-      - run: pip install . ruff bandit mypy types-requests slotscheck
+      - run: pip install . "ruff>=0.17.7" bandit mypy types-requests slotscheck httpx2
       - run: ruff check .
       - run: bandit -c pyproject.toml -r mailjet_rest
       - run: mypy --strict mailjet_rest

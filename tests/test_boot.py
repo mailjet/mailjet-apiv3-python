@@ -16,12 +16,12 @@ class TestBootPerformance:
         the exact cost of Python crawling the disk to compile the modules
         (assuming this test runs in an isolated worker or as a script).
         """
-        # Inject the project root into sys.path inside the generated script
-        project_root = str(Path(__file__).parent.parent)
+        # Inject the project root into sys.path via sys.argv[1] inside the sterile subprocess
+        project_root = Path(__file__).parent.parent
 
-        profiler_script = f"""
+        profiler_script = """
 import sys
-sys.path.insert(0, "{project_root}")
+sys.path.insert(0, sys.argv[1])
 
 import cProfile
 import pstats
@@ -49,7 +49,7 @@ stats.print_stats(20)
 
         # Execute the script in a sterile subprocess to bypass pytest's sys.modules cache
         result = subprocess.run(
-            [sys.executable, "-c", profiler_script],
+            [sys.executable, "-c", profiler_script, str(project_root)],
             capture_output=True,
             text=True,
             check=True,
