@@ -1,12 +1,12 @@
 # Mailjet Python SDK: Performance & Architecture
 
-This document outlines the architectural decisions made to ensure the Mailjet Python SDK remains blazingly fast and memory-efficient.
+This document outlines the architectural decisions that keep the Mailjet Python SDK fast, predictable, and memory-efficient.
 
 ## Core Optimizations
 
 ### 1. High-Speed Static Routing (O(1) Registry)
 
-The SDK utilizes a static, immutable routing registry (`ROUTE_MAP`).
+The SDK uses a static, immutable routing registry (`ROUTE_MAP`).
 
 - **O(1) Resolution:** Dynamic `__getattr__` and procedural `if/elif` URL construction chains have been entirely replaced. Endpoint resolution is now a direct dictionary hash lookup, effectively pushing routing speed to the theoretical limit of the Python interpreter.
 - **Pre-computed Routing:** All URL path fragments are pre-computed and mapped during initialization, ensuring that the API call dispatcher performs zero dynamic string manipulation.
@@ -16,7 +16,7 @@ The SDK utilizes a static, immutable routing registry (`ROUTE_MAP`).
 
 We implemented `__slots__` across the core `Client`, `Config`, and `Endpoint` infrastructure classes.
 
-- **RAM Footprint:** By removing the dynamic `__dict__`, we drastically reduced the memory allocation overhead of every instantiated client object.
+- **RAM Footprint:** Removing the per-instance dynamic `__dict__` reduces the memory allocation overhead of every instantiated client, config, and endpoint object.
 - **Cycle-Free Lifecycle Guard:** Unclosed-client `ResourceWarning` diagnostics (`warn_unclosed=True`) use `weakref.finalize` instead of `__del__`, avoiding reference-cycle retention.
 - **Attribute Access:** `__slots__` provides strictly faster attribute access than standard dictionary-backed classes.
 - *Optimization Note:* Eliminating per-instance dynamic dictionaries prevents memory bloat during high-throughput concurrent client sessions and avoids random garbage collection pauses.
@@ -30,17 +30,17 @@ We implemented `__slots__` across the core `Client`, `Config`, and `Endpoint` in
 
 ## The Benchmarks
 
-Despite adding strict OWASP security guardrails (PEP 578 Audit Hooks, Path Traversal mitigations, URL quoting, and fluent schema validation), the architectural refactoring yielded massive performance gains across the board.
+Even with strict OWASP security guardrails (PEP 578 Audit Hooks, Path Traversal mitigations, URL quoting, and fluent schema validation), the static-routing and slotted architecture delivers measurable throughput and latency gains.
 
 ### v1.5.1 vs. v1.6.0 (Architecture Overhaul)
 
-The initial refactor (v1.6.0) replaced heavy string-parsing with object caching. We deliberately traded a fractional increase in one-time startup cost (to load modern typing and dataclasses) for a massive, repeatable increase in runtime routing speed and request throughput.
+The initial refactor (`v1.6.0`) replaced procedural string parsing with object caching, trading a small one-time startup cost (loading typing and dataclasses) for a repeatable `~36x` routing speedup and higher request throughput.
 
 | Metric                   | Legacy (v1.5.1) | Baseline (v1.6.0) | Delta              |
 | :----------------------- | :-------------- | :---------------- | :----------------- |
 | **Routing Speed (Mean)** | ~7.61 µs        | **~210.94 ns**    | **~36x Faster**    |
 | **Request Cycle (Mean)** | ~271.67 µs      | **~256.78 µs**    | **~5.4% Faster**   |
-| **Routing Ops/Sec**      | ~131 Kops/s     | **~4,740 Kops/s** | **Massive Boost**  |
+| **Routing Ops/Sec**      | ~131 Kops/s     | **~4,740 Kops/s** | **~36x Higher**    |
 | **Cold-Boot Init Time**  | **~0.099 s**    | ~0.176 s          | *+77ms (Expected)* |
 
 ### v1.6.0 vs. Current Refined (v1.7.0)
