@@ -2,7 +2,7 @@
 from collections.abc import AsyncGenerator, Generator
 from typing import Any, ClassVar
 
-import httpx2
+import httpx2  # type: ignore[import-not-found,unused-ignore]  # pyright: ignore[reportMissingImports]
 import requests
 
 from mailjet_rest.client import AsyncClient, Client

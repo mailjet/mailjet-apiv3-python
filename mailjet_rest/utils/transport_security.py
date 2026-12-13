@@ -10,6 +10,7 @@ import re
 import socket
 import ssl
 import sys
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NoReturn
@@ -18,6 +19,7 @@ from requests.adapters import HTTPAdapter
 from requests.auth import AuthBase
 from requests.utils import DEFAULT_CA_BUNDLE_PATH
 from urllib3.connection import HTTPConnection
+from urllib3.util.retry import Retry
 
 
 if TYPE_CHECKING:
@@ -33,6 +35,8 @@ else:
 
 
 _CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+_DISABLE_ADAPTER_RETRIES: ContextVar[bool] = ContextVar("_DISABLE_ADAPTER_RETRIES", default=False)
+_ZERO_RETRY: Final[Retry] = Retry(total=0, read=False, connect=False, redirect=False, status=0)
 
 _KEEPALIVE_OPTION: Final[tuple[int, int, int]] = (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
 _HTTP_CONNECTION_CLS: Any = HTTPConnection
@@ -362,6 +366,21 @@ class SecureHTTPAdapter(HTTPAdapter):
             validate_ssl_context(ssl_context) if ssl_context is not None else _build_tls_context(ca_bundle)
         )
         super().__init__(**kwargs)
+
+    @property
+    def max_retries(self) -> Retry:  # pyright: ignore[reportIncompatibleVariableOverride]
+        """Effective urllib3 retry policy for outbound adapter requests.
+
+        Returns:
+            Retry: ``_ZERO_RETRY`` when adapter retries are disabled, else ``self._max_retries``.
+        """
+        if _DISABLE_ADAPTER_RETRIES.get():
+            return _ZERO_RETRY
+        return self._max_retries  # type: ignore[no-any-return]
+
+    @max_retries.setter
+    def max_retries(self, value: Any) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
+        self._max_retries = value
 
     @staticmethod
     def _get_secure_ssl_context(ca_bundle: str | None = None) -> ssl.SSLContext:

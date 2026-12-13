@@ -7,7 +7,9 @@ import gc
 import io
 import ssl
 import warnings
+import weakref
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -354,3 +356,185 @@ def test_retry_has_unseekable_stream_and_run_sync_with_retries_branches(monkeypa
     )
     assert res.status_code == 200
     assert attempts == 3
+
+
+def test_tr1_adapter_retry_suppression_and_generator_stream_detection() -> None:
+    """TR-1: _DISABLE_ADAPTER_RETRIES forces zero adapter retries inside _execute_request only."""
+    from mailjet_rest.utils.retry import has_unseekable_stream
+    from mailjet_rest.utils.transport_security import _DISABLE_ADAPTER_RETRIES, _ZERO_RETRY
+
+    assert has_unseekable_stream(io.BytesIO(b"abc"), None) is False
+    assert has_unseekable_stream((b"x" for _ in range(1)), None) is True
+
+    with Client(auth=("k", "s"), config=Config(max_retries=4)) as client:
+        adapter: Any = client.session.get_adapter("https://api.mailjet.com")
+        assert adapter.max_retries.total == 4
+
+        seen_totals: list[int] = []
+
+        def _fake_request(**_kwargs: Any) -> Any:
+            seen_totals.append(adapter.max_retries.total)
+            assert adapter.max_retries is _ZERO_RETRY
+            return SimpleNamespace(status_code=200, headers={})
+
+        with patch.object(client.session, "request", side_effect=_fake_request):
+            client._execute_request(
+                "POST",
+                "https://api.mailjet.com/v3/REST/send",
+                {},
+                io.BytesIO(b"hello"),
+                None,
+                10,
+            )
+
+        assert seen_totals == [0]
+        assert adapter.max_retries.total == 4
+        assert _DISABLE_ADAPTER_RETRIES.get() is False
+
+
+def test_tr2_closed_client_guards_sync_and_async() -> None:
+    """TR-2: Closed sync client raises RuntimeError in _execute_request and sets trust_env=False."""
+    client = Client(auth=("k", "s"))
+    client.close()
+    assert client.session.trust_env is False
+    with pytest.raises(RuntimeError, match="client has been closed"):
+        client._execute_request("GET", "https://api.mailjet.com/v3/REST/contact", {}, None, None, 10)
+
+    if HAS_HTTPX2:
+        async_client = AsyncClient(auth=("k", "s"))
+        asyncio.run(async_client.aclose())
+        assert async_client.session.is_closed is True
+
+
+def test_tr3_reset_stream_pointers_fail_fast_and_async_reader() -> None:
+    """TR-3: reset_stream_pointers fails fast on snapshotted closed/errored streams; async read is awaited."""
+    from mailjet_rest.utils.retry import reset_stream_pointers, snapshot_stream_offsets
+
+    buf = io.BytesIO(b"abcdef")
+    buf.seek(2)
+    offsets = snapshot_stream_offsets(buf, None)
+    assert offsets == {id(buf): 2}
+    buf.close()
+    with pytest.raises(ValueError, match="closed stream"):
+        reset_stream_pointers(buf, None, offsets)
+
+    class _FailSeek:
+        closed = False
+
+        def seek(self, _pos: int) -> None:
+            raise OSError("seek failed")
+
+    fail_stream = _FailSeek()
+    with pytest.raises(OSError, match="seek failed"):
+        reset_stream_pointers(fail_stream, None, {id(fail_stream): 0})
+
+    if HAS_HTTPX2:
+
+        class _AsyncReader:
+            async def read(self) -> bytes:
+                return b"async-body"
+
+        async_client = AsyncClient(auth=("k", "s"))
+        captured_content: list[Any] = []
+
+        async def _fake_async_request(**req_kwargs: Any) -> Any:
+            captured_content.append(req_kwargs.get("content"))
+            return SimpleNamespace(status_code=200, headers={})
+
+        async def _run() -> None:
+            with patch.object(async_client.session, "request", side_effect=_fake_async_request):
+                await async_client._execute_request(
+                    "POST",
+                    "https://api.mailjet.com/v3/REST/contact",
+                    {},
+                    _AsyncReader(),
+                    None,
+                    10,
+                )
+            await async_client.aclose()
+
+        asyncio.run(_run())
+        assert captured_content == [b"async-body"]
+
+
+def test_tr4_tr6_config_validation_kwargs_and_finalizer_hardening() -> None:
+    """TR-4/TR-6: Bool validation, kwargs preservation with Config, and finalizer disarming."""
+    import mailjet_rest.client as client_mod
+
+    with pytest.raises(TypeError, match="dry_run must be a bool"):
+        Config(dry_run="false")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="enable_security_audit must be a bool"):
+        Config(enable_security_audit="true")  # type: ignore[arg-type]
+
+    base_cfg = Config(max_retries=2)
+    with Client(auth=("k", "s"), config=base_cfg, user_agent="MyApp/1.0", max_retries=5) as client:
+        assert client.config.user_agent == "MyApp/1.0"
+        assert client.config.max_retries == 5
+        assert base_cfg.max_retries == 2
+
+    c_fin = Client(auth=("k", "s"), config=Config(warn_unclosed=True))
+    _ = c_fin.session
+    assert c_fin._finalizer is not None
+    c_fin.session = None
+    assert c_fin._finalizer is None
+    c_fin.close()
+
+    class _ClosedSess:
+        is_closed = True
+
+    closed_async_sess = _ClosedSess()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        getattr(client_mod, "_emit_unclosed_warning")([True], "should not warn", weakref.ref(closed_async_sess))
+    assert not caught
+
+
+def test_httpx_compat_full_branch_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover _probe_httpx2, get_httpx2, require_httpx2, and PEP 562 __getattr__ branches."""
+    import importlib
+    import importlib.util
+    import sys
+
+    compat = sys.modules["mailjet_rest._httpx_compat"]
+
+    monkeypatch.setitem(sys.modules, "httpx2", object())
+    assert compat._probe_httpx2() is True
+    monkeypatch.setitem(sys.modules, "httpx2", None)
+    assert compat._probe_httpx2() is False
+
+    monkeypatch.delitem(sys.modules, "httpx2", raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
+    assert compat._probe_httpx2() is True
+
+    def _raise_val(_name: str) -> object:
+        raise ValueError("corrupt spec")
+
+    monkeypatch.setattr(importlib.util, "find_spec", _raise_val)
+    assert compat._probe_httpx2() is False
+
+    fake_mod = object()
+    monkeypatch.setattr(compat, "_httpx2_cache", [])
+    monkeypatch.setattr(importlib, "import_module", lambda _name: fake_mod)
+    assert compat.require_httpx2() is fake_mod
+    assert compat.require_httpx2() is fake_mod
+    assert compat.__getattr__("httpx") is fake_mod
+
+    def _raise_imp(_name: str) -> object:
+        raise ImportError("missing httpx2")
+
+    monkeypatch.setattr(compat, "_httpx2_cache", [])
+    monkeypatch.setattr(importlib, "import_module", _raise_imp)
+    assert compat.get_httpx2() is None
+
+    monkeypatch.setattr(compat, "HAS_HTTPX2", True)
+    with pytest.raises(ImportError, match="httpx2>=2.7.0") as exc_with_cause:
+        compat.require_httpx2()
+    assert exc_with_cause.value.__cause__ is not None
+
+    monkeypatch.setattr(compat, "HAS_HTTPX2", False)
+    with pytest.raises(ImportError, match="httpx2>=2.7.0") as exc_no_cause:
+        compat.require_httpx2()
+    assert exc_no_cause.value.__cause__ is None
+
+    with pytest.raises(AttributeError, match="has no attribute"):
+        compat.__getattr__("unknown_attr")

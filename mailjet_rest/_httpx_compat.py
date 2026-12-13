@@ -47,12 +47,18 @@ def require_httpx2() -> Any:
         Any: Imported ``httpx2`` module.
 
     Raises:
-        ImportError: If ``httpx2`` is not installed.
+        ImportError: If ``httpx2`` is not installed or fails to import.
     """
-    mod = get_httpx2()
-    if mod is None:
-        msg = "AsyncClient requires 'httpx2>=2.0.0'. Install with: pip install 'mailjet-rest[async]'"
-        raise ImportError(msg)
+    if _httpx2_cache:
+        return _httpx2_cache[0]
+    try:
+        mod = importlib.import_module("httpx2")
+    except ImportError as exc:
+        msg = "AsyncClient requires 'httpx2>=2.7.0'. Install with: pip install 'mailjet-rest[async]'"
+        if HAS_HTTPX2:
+            raise ImportError(msg) from exc
+        raise ImportError(msg) from None
+    _httpx2_cache.append(mod)
     return mod
 
 

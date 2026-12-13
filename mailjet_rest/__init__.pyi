@@ -1,3 +1,15 @@
+from mailjet_rest import (
+    builders as builders,
+    client as client,
+    config as config,
+    endpoint as endpoint,
+    errors as errors,
+    routes as routes,
+    testing as testing,
+    types as types,
+    utils as utils,
+    webhooks as webhooks,
+)
 from mailjet_rest._httpx_compat import HAS_HTTPX2 as HAS_HTTPX2
 from mailjet_rest.client import AsyncClient as AsyncClient, Client as Client, Config as Config
 from mailjet_rest.endpoint import AsyncEndpoint as AsyncEndpoint, Endpoint as Endpoint

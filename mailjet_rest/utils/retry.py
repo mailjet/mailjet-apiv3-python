@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Final
 
@@ -140,6 +140,38 @@ def _iter_stream_nodes(data: Any, files: Any) -> list[Any]:
     return nodes
 
 
+def _iter_raw_stream_nodes(data: Any, files: Any) -> list[Any]:
+    nodes: list[Any] = []
+    stack: list[tuple[Any, int]] = [(data, 0), (files, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if item is None or depth > 4:
+            continue
+        if callable(getattr(item, "seek", None)):
+            nodes.append(item)
+        elif isinstance(item, (Mapping, list, tuple)):
+            children = item.values() if isinstance(item, Mapping) else item
+            stack.extend((elem, depth + 1) for elem in children)
+    return nodes
+
+
+def _is_unseekable_node(item: Any) -> bool:
+    if callable(getattr(item, "read", None)):
+        if getattr(item, "closed", False):
+            return True
+        seekable_fn = getattr(item, "seekable", None)
+        if callable(seekable_fn) and not seekable_fn():
+            return True
+        if not (callable(getattr(item, "seek", None)) and callable(getattr(item, "tell", None))):
+            return True
+        try:
+            pos = item.tell()
+            return not isinstance(pos, int) or isinstance(pos, bool)
+        except (OSError, ValueError):
+            return True
+    return isinstance(item, (Iterator, AsyncIterator)) or hasattr(item, "__aiter__")
+
+
 def has_unseekable_stream(data: Any, files: Any = None) -> bool:
     """Return True if *data* or *files* contains a readable stream that cannot be rewound.
 
@@ -151,21 +183,9 @@ def has_unseekable_stream(data: Any, files: Any = None) -> bool:
         item, depth = stack.pop()
         if item is None or isinstance(item, (bytes, bytearray, str)) or depth > 4:
             continue
-        if callable(getattr(item, "read", None)):
-            if getattr(item, "closed", False):
-                return True
-            seekable_fn = getattr(item, "seekable", None)
-            if callable(seekable_fn) and not seekable_fn():
-                return True
-            if not (callable(getattr(item, "seek", None)) and callable(getattr(item, "tell", None))):
-                return True
-            try:
-                pos = item.tell()
-                if not isinstance(pos, int) or isinstance(pos, bool):
-                    return True
-            except (OSError, ValueError):
-                return True
-        elif isinstance(item, (Mapping, list, tuple)):
+        if _is_unseekable_node(item):
+            return True
+        if isinstance(item, (Mapping, list, tuple)):
             children = item.values() if isinstance(item, Mapping) else item
             stack.extend((elem, depth + 1) for elem in children)
     return False
@@ -193,11 +213,26 @@ def reset_stream_pointers(
     files: Any,
     offsets: Mapping[int, int] | None = None,
 ) -> None:
-    """Rewind seekable payload and multipart file streams before retrying a request."""
+    """Rewind seekable payload and multipart file streams before retrying a request.
+
+    Raises:
+        ValueError: If a snapshotted stream has been closed.
+    """
+    if offsets is not None:
+        for item in _iter_raw_stream_nodes(data, files):
+            if id(item) in offsets:
+                if getattr(item, "closed", False):
+                    msg = "Cannot rewind closed stream before retry."
+                    raise ValueError(msg)
+                item.seek(offsets[id(item)])
+            elif _is_active_seekable_stream(item):
+                with suppress(OSError, ValueError):
+                    item.seek(0)
+        return
+
     for item in _iter_stream_nodes(data, files):
-        target_pos = offsets.get(id(item), 0) if offsets is not None else 0
         with suppress(OSError, ValueError):
-            item.seek(target_pos)
+            item.seek(0)
 
 
 async def _check_async_retry_response(
