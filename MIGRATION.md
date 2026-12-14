@@ -21,7 +21,7 @@
 
 ### 3. Stream-Rewind Retry Safety
 
-When `files` contains seekable file-like streams, `Endpoint` and `AsyncEndpoint` snapshot each stream's initial offset before the first attempt and rewind back to that offset before every retry attempt. If an unseekable stream (`seekable() == False` or missing `seek()`/`tell()`) is attached, retries are skipped automatically to prevent sending truncated or corrupted multipart bodies.
+When `files` or `data` contains seekable file-like streams, `Endpoint` and `AsyncEndpoint` snapshot each stream's initial offset before the first attempt and rewind to that offset before every retry. When a request attaches an unseekable stream (`seekable() == False` or missing `seek()`/`tell()`), the client skips retries automatically so it never sends truncated or corrupted payloads.
 
 ### 4. Webhook Verification & `MockMailjetClient` Enhancements
 

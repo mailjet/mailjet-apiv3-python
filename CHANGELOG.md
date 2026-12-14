@@ -19,7 +19,8 @@ ______________________________________________________________________
 
 ### Changed
 
-- **Python 3.11+ Minimum Requirement (`requires-python = ">=3.11"`):** Dropped Python 3.10 support as scheduled in `v1.10.0` (the sole compatibility floor change in `v1.11.0`, with zero breaking runtime API changes), updated PyPI classifiers (`3.11`–`3.15`, `Development Status :: 5 - Production/Stable`), updated `ruff` (`>=0.17.7`) / `mypy` targets to `py311`, bumped `[async]` minimum to `httpx2>=2.7.0`, temporarily emptied `[speedups]` pending an upstream `orjson` fix for `CERT VU#691395`, and constrained `httpx2 >=2.7.0` / `orjson >=3.10.0` in `conda.recipe/meta.yaml` `run_constrained`.
+- **Python 3.11+ Minimum Requirement (`requires-python = ">=3.11"`):** Dropped Python 3.10 support as scheduled in `v1.10.0` (the sole compatibility floor change in `v1.11.0`, with zero breaking runtime API changes), updated PyPI classifiers (`3.11`–`3.15`, `Development Status :: 5 - Production/Stable`), and updated `ruff` (`>=0.17.7`) and `mypy` targets to `py311`.
+- **Optional Extras & Conda Constraints (`[async]`, `[speedups]`):** Bumped `[async]` minimum to `httpx2>=2.7.0`, temporarily emptied `[speedups]` pending an upstream `orjson` fix for `CERT VU#691395`, and constrained `httpx2 >=2.7.0` and `orjson >=3.10.0` in `conda.recipe/meta.yaml` `run_constrained`.
 - **Opt-In Unclosed-Client Leak Guard (`warn_unclosed=False` default):** Preserved `warn_unclosed=False` as the default for full `v1.10.0` backward compatibility while backing `warn_unclosed=True` with a cycle-free `weakref.finalize` `ResourceWarning` guard.
 - **Config Secret Redaction (`Config.__repr__`):** Masked sensitive proxy/credential fields in `Config.__repr__()`.
 - **Stream-Rewind Retry Safety:** `Endpoint` and `AsyncEndpoint` now snapshot seekable file-like stream offsets before the first attempt and rewind before retries, skipping retries for unseekable streams.

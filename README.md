@@ -20,7 +20,7 @@
 [![Performance: Slotted Core](https://img.shields.io/badge/Performance-Slotted%20Core-d97706.svg)](#performance--architecture)
 [![Endpoints: 89 Routes](https://img.shields.io/badge/Endpoints-89%20Routes-4f46e5.svg)](#full-list-of-supported-endpoints)
 
-**Production-grade, strictly typed Python SDK for the Mailjet Email, Contacts, Statistics, and Content APIs (`v3`, `v3.1`, `v1`, `v4`).** Built on a lightweight `__slots__` core with PEP 562 lazy imports for instant cold starts, `mailjet-rest` combines pooled synchronous `Client` execution and native HTTP/2 `AsyncClient` concurrency with full PEP 561 IDE autocompletion across all 89 endpoints, automatic SHA-256 `Idempotency-Key` fingerprinting, full-jitter retries, TLS 1.2+ and SSRF security guardrails, constant-time webhook signature verification, and a zero-network `MockMailjetClient` for effortless testing.
+**Production-grade, strictly typed Python SDK for the Mailjet Email, Contacts, Statistics, and Content APIs (`v3`, `v3.1`, `v1`, `v4`).** Built on a lightweight `__slots__` core with PEP 562 lazy imports for instant cold starts, `mailjet-rest` combines pooled synchronous `Client` execution and native HTTP/2 `AsyncClient` concurrency with full PEP 561 IDE autocompletion across all 89 endpoints, automatic SHA-256 `Idempotency-Key` fingerprinting, full-jitter retries, TLS 1.2+ and SSRF security guardrails, constant-time webhook signature verification, and a zero-network `MockMailjetClient` for deterministic unit testing.
 
 ## Table of contents
 
@@ -96,8 +96,7 @@ See [MIGRATION.md](https://github.com/mailjet/mailjet-apiv3-python/blob/master/M
 
 ### Test dependencies
 
-For running test you need `pytest >=9.0.3` at least.
-Make sure to provide the environment variables from [Authentication](#authentication).
+Running the test suite requires `pytest >=9.0.3`. Set the API credential environment variables listed in [Authentication](#authentication) when running live integration tests.
 
 ## Installation
 
@@ -142,7 +141,7 @@ make install
 
 #### Using conda
 
-on Linux or macOS:
+On Linux or macOS:
 
 - A basic environment with a minimum number of dependencies:
 
@@ -309,15 +308,16 @@ with Client(auth=(api_key, api_secret), ssl_context=ctx) as mailjet:
 
 #### API Versioning
 
-The Mailjet API is spread among distinct versions:
+Mailjet endpoints group into four API versions:
 
-- `v3` - The Email API
-- `v3.1` - Email Send API v3.1, which is the latest version of our Send API
-- `v1` - Content API (Templates, Blocks, Images)
-- `v4` - GDPR Contact Erasure API (`client.contacts.delete(id=...)`)
+| Version | API Surface          | Default / Selection                                        |
+| :------ | :------------------- | :--------------------------------------------------------- |
+| `v3`    | Core Email REST API  | Default (`Client(auth=...)` routes `/v3/REST/*`)           |
+| `v3.1`  | Send API v3.1        | Pass `version="v3.1"`, or call `client.send_v31`           |
+| `v1`    | Content API          | Pass `version="v1"` (templates, blocks, `/v1/data/images`) |
+| `v4`    | GDPR Contact Erasure | Automatic on `client.contacts.delete(id=...)`              |
 
-Since most Email API endpoints are located under `v3`, it is set as the default one and does not need to be specified when making your request.
-For the others you need to specify the version using `version`. For example, if using Send API `v3.1`:
+Because most endpoints live under `v3`, the client defaults to `version="v3"`. Pass `version="v3.1"` (or `version="v1"`) when targeting another API surface directly:
 
 ```python
 with Client(
@@ -327,9 +327,9 @@ with Client(
     pass  # Your requests here
 ```
 
-Alternatively, on a default `version="v3"` `Client` or `AsyncClient`, `client.send_v31` (`POST /v3.1/send`) acts as a `"v3.1"`-pinned shortcut so `/v3/REST/*` endpoints and Send API `v3.1` calls can share a single client instance and connection pool.
+On a default `version="v3"` `Client` or `AsyncClient`, `client.send_v31` (`POST /v3.1/send`) provides a `"v3.1"`-pinned shortcut so `/v3/REST/*` endpoints and Send API `v3.1` calls share one client instance and connection pool.
 
-For additional information refer to our [API Reference](https://dev.mailjet.com/reference/overview/versioning/).
+See the [API Versioning Reference](https://dev.mailjet.com/reference/overview/versioning/) for endpoint version details.
 
 #### Base URL
 
@@ -377,9 +377,7 @@ except ApiError as e:
 
 ## Logging & Debugging
 
-The SDK integrates seamlessly with Python's standard `logging` library and features **Smart Telemetry**.
-If you pass identifiers like `CustomID`, `Campaign`, or `TemplateID` in your payload, the SDK automatically extracts them and injects a `Trace` context into your logs.
-This allows you to easily correlate local application errors with your Mailjet Dashboard analytics.
+The SDK integrates with Python's standard `logging` library and includes **Smart Telemetry**. When your payload contains identifiers such as `CustomID`, `Campaign`, or `TemplateID`, the client extracts them and appends a sanitized `Trace` tag to debug log records for correlation with Mailjet Dashboard analytics.
 
 ```python
 import logging
@@ -407,9 +405,9 @@ _Console output will feature_: `DEBUG - Sending Request: POST ... | Trace: [Cust
 
 ### IDE Autocompletion & DX
 
-Because the SDK utilizes dynamic URL dispatching (`__getattr__`), to prevent "Magic Method Traps" (accidentally dispatching internal Python methods), the SDK includes strict _poka-yoke_ guardrails.
-Attempting to access private attributes or removed properties (like `client.auth`) will safely throw an explicit `AttributeError` instead of a ghost API request, and misspelled endpoints emit `difflib` `"Did you mean '...'?"` suggestions.
-You can also inspect `client.available_endpoints` for runtime route discovery and call `client.ping()` (or `await async_client.ping()`) for lightweight API health/credential checks.
+Because the SDK uses dynamic URL dispatching (`__getattr__`), strict _poka-yoke_ guardrails prevent internal Python lookups from triggering unintended API calls. Accessing private attributes or removed properties (such as `client.auth`) raises an explicit `AttributeError`, and misspelled routes include `difflib` `"Did you mean '...'?"` hints.
+
+Use `client.available_endpoints` for runtime route discovery and `client.ping()` (or `await async_client.ping()`) for lightweight reachability and credential checks.
 
 ### URL path
 
@@ -435,7 +433,7 @@ with Client(auth=(api_key, api_secret), version="v1") as mailjet:
 
 ### Strict Payload Builders
 
-Tired of getting 400 Bad Request because of a typo in your JSON payload? Import our TypedDict schemas to get full IDE autocomplete and static type checking.
+Import the SDK's `TypedDict` schemas from `mailjet_rest.types` to catch payload key or type mismatches via IDE autocompletion and static type checkers before sending a request:
 
 ```python
 from mailjet_rest.types import SendV31Payload, SendV31Message
@@ -454,10 +452,9 @@ mailjet.send.create(data=payload)
 
 ## Performance & Architecture
 
-The Mailjet SDK `v1.6.0+` has been heavily optimized for high-concurrency and memory-constrained environments (like AWS Lambda).
-It utilizes `__slots__` for memory density, immutable `MappingProxyType` headers for zero-allocation merging, and O(1) dynamic endpoint caching.
+The Mailjet SDK (`v1.6.0+`) is tuned for high-concurrency and memory-constrained runtimes such as AWS Lambda. It uses `__slots__` for compact instance layouts, immutable `MappingProxyType` headers for zero-allocation merging, and O(1) endpoint caching.
 
-For a detailed breakdown of our nanosecond routing benchmarks and instructions on how to profile the SDK, please read our [Performance & Architecture Guide](https://github.com/mailjet/mailjet-apiv3-python/blob/master/PERFORMANCE.md).
+For routing benchmarks and profiling commands, see the [Performance & Architecture Guide](https://github.com/mailjet/mailjet-apiv3-python/blob/master/PERFORMANCE.md).
 
 ## Security Guardrails
 
@@ -470,7 +467,7 @@ Additional built-in protections:
 - **Downgrade Attacks:** Enforced TLS 1.2+ minimum version via a custom `SecureHTTPAdapter`.
 - **Idempotency Fingerprinting:** Automatically generates SHA-256 `Idempotency-Key` headers for mutating requests (`POST`, `PUT`, and `DELETE`), configurable via `Config.auto_idempotency_mode` (`"fingerprint"`, `"uuid4"`, or `"off"`).
 - **SpamGuard Analysis:** Pre-flight HTML static analyzer that intercepts and blocks XSS vectors (e.g., `<script>`, `onerror=`) before network dispatch.
-- **Secret Obfuscation (CWE-316):** Utilizes a custom `SecretAuth` transport adapter and `RedactingFilter` to strictly prevent API credentials from leaking in tracebacks, logs, or memory dumps.
+- **Secret Obfuscation (CWE-316):** Uses a custom `SecretAuth` transport adapter and `RedactingFilter` to prevent API credentials from leaking in tracebacks, logs, or memory dumps.
 - **Punycode IDN Support:** Automatically normalizes Internationalized Domain Names (IDNs) in sender and recipient addresses to prevent Homograph attacks.
 
 See our [SECURITY.md](https://github.com/mailjet/mailjet-apiv3-python/blob/master/SECURITY.md) for our vulnerability disclosure policy and supported versions.
@@ -497,8 +494,9 @@ with Client(auth=(api_key, api_secret), config=cfg) as mailjet:
 
 ### Network Resilience & Retries
 
-The SDK incorporates a custom `JitterRetry` connection pooling policy to gracefully handle transient network drops, 5xx server errors, and `429 Too Many Requests` limits. It utilizes exponential backoff combined with randomized full jitter to prevent the "Thundering Herd" effect on Mailjet's upstream API during concurrent high-throughput batching. When `files` or `data` contains seekable streams (`io.BytesIO` / `SupportsRead`), `Endpoint` and `AsyncEndpoint` snapshot the initial offset and rewind before each retry; unseekable streams fail fast without retrying to avoid sending truncated bodies.
-While the SDK automatically configures resilient retries natively, you can tune the retry budget via `Config(max_retries=5)` or subclass/mount `SecureHTTPAdapter` (never raw `HTTPAdapter`, which would strip TLS 1.2+ pinning and CA trust-store isolation):
+The SDK uses a custom `JitterRetry` connection-pooling policy to handle transient network drops, `5xx` server errors, and `429 Too Many Requests` responses. Exponential backoff with randomized full jitter prevents thundering-herd spikes during concurrent batch workloads. When `files` or `data` contains seekable streams (`io.BytesIO` / `SupportsRead`), `Endpoint` and `AsyncEndpoint` rewind to the initial stream offset before each retry, while unseekable streams fail fast without retrying.
+
+Tune the transient retry budget directly with `Config(max_retries=5)`, or mount `SecureHTTPAdapter` with a custom `Retry` policy (never mount a raw `requests` adapter, which would bypass TLS 1.2+ pinning and CA trust-store isolation):
 
 ```python
 import os
@@ -537,7 +535,7 @@ with Client(auth=(api_key, api_secret)) as mailjet:
     adapter = SecureHTTPAdapter(max_retries=custom_retry_strategy)
     mailjet.session.mount("https://", adapter)
 
-    # Subsequent API calls will utilize your custom retry engine
+    # Subsequent API calls use your custom retry policy
     result = mailjet.contact.get()
 ```
 
@@ -568,10 +566,7 @@ with Client(auth=(api_key, api_secret)) as mailjet:
 
 ### Executable README (Smoke Test)
 
-Want to test all these examples at once? We provide an executable script that dynamically creates, tests, and safely cleans up all resources mentioned in this document.
-It's a great way to verify your API credentials and network access.
-
-Simply run:
+Run the end-to-end smoke script to execute the examples in this document offline (or against the live API with automatic resource cleanup when credentials are set):
 
 ```bash
 python samples/smoke_readme_runner.py
@@ -687,7 +682,7 @@ result = mailjet.contact.create(data=data)
 print(result.json())
 ```
 
-The support for explicit per-request custom HTTP headers (e.g. tracking or custom metadata) across `create()`, `update()`, and direct endpoint calls.
+Pass custom per-request HTTP headers (such as tracking or service metadata) via `headers=` on `create()`, `update()`, `get()`, and `delete()`:
 
 ```python
 # Pass custom per-request headers (screened for CRLF safety)
@@ -714,8 +709,7 @@ print(result.json())
 
 ##### Offline Dry-Run Mode (`dry_run=True`)
 
-Developing locally? Stop accidentally sending emails to real users.
-Enable `dry_run=True` on `Config`, `Client`, or `AsyncClient` to intercept all network mutations (`POST`, `PUT`, `DELETE`) locally and return a synthetic HTTP `200` with zero network I/O (distinct from Send API `v3.1` server-side `"SandboxMode": True`).
+Enable `dry_run=True` on `Config`, `Client`, or `AsyncClient` to intercept all mutating requests (`POST`, `PUT`, `DELETE`) locally and return a synthetic HTTP `200` with zero network I/O (distinct from Send API `v3.1` server-side `"SandboxMode": True`):
 
 ```python
 with Client(auth=(api_key, api_secret), dry_run=True) as dry_run_client:
@@ -758,11 +752,15 @@ print(result.json())
 
 ##### Using pagination
 
-Some requests (for example [GET /contact](https://dev.mailjet.com/email/reference/contacts/contact/#v3_get_contact)) has `limit`, `offset` and `sort` query string parameters. These parameters could be used for pagination.
-`limit` `int` Limit the response to a select number of returned objects. Default value: `10`. Maximum value: `1000`
-`offset` `int` Retrieve a list of objects starting from a certain offset. Combine this query parameter with `limit` to retrieve a specific section of the list of objects. Default value: `0`
-`sort` `str` Sort the results by a property and select ascending (ASC) or descending (DESC) order. The default order is ascending. Keep in mind that this is not available for all properties. Default value: `ID asc`
-Next example returns 40 contacts starting from 51st record sorted by `Email` field descendally:
+Collection endpoints (such as [GET /contact](https://dev.mailjet.com/email/reference/contacts/contact/#v3_get_contact)) accept `limit`, `offset`, and `sort` query parameters:
+
+| Parameter | Type  | Default  | Description                                                        |
+| :-------- | :---- | :------- | :----------------------------------------------------------------- |
+| `limit`   | `int` | `10`     | Maximum number of records returned per page (`1`-`1000`).          |
+| `offset`  | `int` | `0`      | Zero-based index of the first record to return.                    |
+| `sort`    | `str` | `ID asc` | Sort property and direction (`ASC` or `DESC`) on supported fields. |
+
+The following example retrieves 40 contacts starting at record 51 (`offset=50`), sorted by `Email` in descending order:
 
 ```python
 filters = {
@@ -776,9 +774,9 @@ print(result.json())
 
 ##### Lazy Pagination (The .stream() method)
 
-Stop writing `while` loops to fetch thousands of contacts. Use `.stream()` to return a native Python Generator. The SDK will automatically manage `Limit`, `Offset`, and network pagination under the hood.
+Use `.stream()` to iterate through multi-page collections lazily via a generator (or async generator on `AsyncClient`), letting the SDK increment `Offset` and enforce `Limit` (`<= 1000`) automatically.
 
-Streaming continues until a short or empty page is returned. It does not use `Total` as the collection size, since normal REST responses report the number of elements in the current page.
+Streaming continues until the API returns a short or empty page rather than relying on `Total`, which reports only the record count of the current page.
 
 ```python
 # -------------------------------------------------------------
@@ -803,7 +801,7 @@ for contact in mailjet.contact.stream(chunk_size=500):
     print(contact["Email"])
 ```
 
-Resuming Streams and Query Parsing from an existing offset or raw query parameters
+Resume a stream from a saved `Offset` checkpoint or pass parsed URL query parameters (`urllib.parse.parse_qs`) directly:
 
 ```python
 from urllib.parse import parse_qs
@@ -822,7 +820,7 @@ for contact in mailjet.contact.stream(filters=query_params, chunk_size=100):
 
 #### PUT (Update / Patch specific fields)
 
-A `PUT` request in the Mailjet API will work as a `PATCH` request - the update will affect only the specified properties. The other properties of an existing resource will neither be modified, nor deleted. It also means that all non-mandatory properties can be omitted from your payload.
+A `PUT` request in the Mailjet API will work as a `PATCH` request: the update modifies only the fields you supply, leaves unspecified fields intact, and lets you omit optional properties from the payload.
 
 ```python
 # Update the contact properties for a contact
@@ -864,7 +862,7 @@ data = {
     "Url": "https://www.mydomain.com/webhook",
     "Status": "alive",
 }
-result = client.eventcallbackurl.create(data=data)
+result = mailjet.eventcallbackurl.create(data=data)
 ```
 
 #### Parse API (Receive Inbound Emails)
@@ -873,7 +871,7 @@ The Parse API routes incoming emails sent to a specific domain to your custom we
 
 ```python
 data = {"Url": "https://www.mydomain.com/mj_parse.php"}
-result = client.parseroute.create(data=data)
+result = mailjet.parseroute.create(data=data)
 ```
 
 #### Segmentation (Contact Filters)
@@ -886,7 +884,7 @@ data = {
     "Expression": "(age<35)",
     "Name": "Customers under 35",
 }
-result = client.contactfilter.create(data=data)
+result = mailjet.contactfilter.create(data=data)
 ```
 
 #### Retrieve Campaign Statistics
@@ -923,18 +921,18 @@ The Content API (`v1`) allows managing templates, generating API tokens, and upl
 
 ```python
 # Tokens endpoint requires Basic Auth initially
-with Client(auth=(api_key, api_secret), version="v1") as client:
+with Client(auth=(api_key, api_secret), version="v1") as mailjet:
     data = {
         "Name": "My Access Token",
         "Permissions": ["read_template", "create_template"],
     }
-    result = client.tokens.create(data=data)
+    result = mailjet.tokens.create(data=data)
     print(result.json())
 ```
 
 #### Uploading an Image via Multipart Form-Data
 
-To upload physical files, use the `data_images` resource and delete the default Content-Type header so requests can generate proper multipart boundaries. The request will be mapped to `/v1/data/images`.
+To upload physical files, use the `data_images` resource and clear the default `Content-Type` header so `requests` generates multipart boundaries. The SDK maps the request to `/v1/data/images`.
 
 ```python
 import base64
@@ -949,19 +947,24 @@ files_payload = {
     "file": ("logo.png", image_bytes, "image/png"),
 }
 
-# Deleting the default Content-Type header allows requests to generate multipart/form-data
-result = client.data_images.create(headers={"Content-Type": None}, files=files_payload)
+# Clearing the default Content-Type header lets requests generate multipart/form-data
+with Client(auth=(api_key, api_secret), version="v1") as mailjet:
+    result = mailjet.data_images.create(
+        headers={"Content-Type": None},
+        files=files_payload,
+    )
 ```
 
 #### Locking a Template Content
 
-Sub-actions are safely handled using slashes (e.g., `template_contents_lock` becomes `templates/<template_id>/contents/lock`).
+The SDK routes Content API sub-actions with slashes (for example, `template_contents_lock` maps to `templates/<template_id>/contents/lock`).
 
 ```python
 template_id = 1234567
 
-# This routes to POST /v1/REST/templates/1234567/contents/lock
-result = client.template_contents_lock.create(id=template_id)
+# Routes to POST /v1/REST/templates/1234567/contents/lock
+with Client(auth=(api_key, api_secret), version="v1") as mailjet:
+    result = mailjet.template_contents_lock.create(id=template_id)
 ```
 
 ## Deprecation Warnings
@@ -1045,17 +1048,12 @@ This SDK ships PEP 561 `py.typed` metadata with inline PEP 484 annotations acros
 
 ## Contribute
 
-Mailjet loves developers. You can be part of this project!
+Contributions, bug reports, and pull requests are welcome:
 
-This wrapper is a great introduction to the open source world, check out the code!
-
-Feel free to ask anything, and contribute:
-
-- Fork the project.
-- Create a new branch.
-- Implement your feature or bug fix.
-- Add documentation to it.
-- Commit, push, open a pull request and voilà.
+- Fork the repository.
+- Create a feature or fix branch.
+- Implement your change and add tests and documentation.
+- Run `./manage.sh lint` and `./manage.sh test_all`, then open a pull request.
 
 If you have suggestions on how to improve the guides, please submit an issue in our [Official API Documentation repo](https://github.com/mailjet/api-documentation).
 

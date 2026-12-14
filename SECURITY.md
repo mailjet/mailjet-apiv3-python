@@ -29,7 +29,7 @@ We will respect your privacy and will only publicize your involvement if you gra
 
 ## Process
 
-This following information discusses the process the project follows in response to vulnerability disclosures.
+The maintainers handle vulnerability disclosures according to the following workflow and target response windows.
 
 ### Timeline
 
