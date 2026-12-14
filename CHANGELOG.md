@@ -9,6 +9,8 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-14
+
 ### Added
 
 - **Custom `user_agent` & `ssl_context` Injection:** Added CRLF-validated `user_agent` prefix support (prepending to `mailjet-apiv3-python/<version>`) and custom stdlib `ssl.SSLContext` injection across `Config`, `Client`, and `AsyncClient`.
@@ -25,11 +27,42 @@ ______________________________________________________________________
 - **Config Secret Redaction (`Config.__repr__`):** Masked sensitive proxy/credential fields in `Config.__repr__()`.
 - **Stream-Rewind Retry Safety:** `Endpoint` and `AsyncEndpoint` now snapshot seekable file-like stream offsets before the first attempt and rewind before retries, skipping retries for unseekable streams.
 
+### Fixed
+
+- **ClusterFuzzLite SARIF Category Alignment (CI Job 151982932309):** Aligned ClusterFuzzLite batch and PR SARIF upload categories (`cflite-${{ matrix.sanitizer }}`) to resolve GitHub Code Scanning configuration mismatch warnings.
+- **Fuzzer Dictionary Enrichment:** Harvested 324 candidate tokens from 180-day ClusterFuzzLite CI logs into `tests/fuzz/fuzzer.dict` (`3,826` -> `3,923` entries).
+
 ### Security
 
 - **Unpatched `orjson <= 3.13.0` Quarantine (`CERT VU#691395` / `PYSEC-2026-4403..4406`):** Quarantined `orjson < 3.13.1` at import time in `mailjet_rest._json` (`MIN_SAFE_ORJSON_VERSION = (3, 13, 1)`, falling back to stdlib `json`) and temporarily emptied `mailjet-rest[speedups]`, `environment-dev.yaml`, and `.pre-commit-config.yaml` `pip-audit` dependencies until an upstream patched `orjson` release is published.
 - **CNSA 2.0 / Post-Quantum TLS Group Prioritization:** Updated `SecurityGuard.create_tls_context()` to prioritize ML-KEM hybrid and P-384+ key-exchange groups when supported by OpenSSL, with `MAILJET_TLS_STRICT_PQC=1` / `allow_256bit_ecc=False` strict mode.
 - **Immutable GitHub Release SBOM Staging:** Added `stage-github-release` draft SBOM staging on `v*` tag pushes in `.github/workflows/publish.yml` and made `publish` promote drafts while gracefully skipping SBOM uploads on immutable or already-attached releases.
+
+### Migration Notes (Upgrading from `v1.10.x`)
+
+- **Python `>= 3.11` Minimum Requirement:** Dropped EOL Python 3.10 support (`requires-python = ">=3.11"`). `v1.11.0` introduces zero breaking runtime API changes; all synchronous `Client`, `AsyncClient`, builders, and `mailjet_rest.webhooks` / `mailjet_rest.utils.guardrails` imports remain backward-compatible.
+- **Optional Extras (`[async]`, `[speedups]` Quarantine):** `mailjet-rest[async]` now requires `httpx2 >= 2.7.0`. `mailjet-rest[speedups]` is temporarily empty pending an upstream `orjson` fix for `CERT VU#691395` (`PYSEC-2026-4403..4406`), with `mailjet_rest._json` quarantining `orjson < 3.13.1` to stdlib `json`.
+- **Lifecycle, `user_agent`, `ssl_context` & Stream-Rewind Safety:** `warn_unclosed` remains `False` by default (backed by a cycle-free `weakref.finalize` guard when `True`), `user_agent` prepends a CRLF-validated prefix, `ssl_context` accepts a validated stdlib `ssl.SSLContext`, and `Endpoint`/`AsyncEndpoint` rewind seekable streams before retries while skipping retries on unseekable streams.
+- **Webhook Helpers & `MockMailjetClient`:** Added `verify_webhook_payload()`, `parse_webhook_event()`, and `parse_webhook_batch()`, plus `queue_response()`, `set_route_response()`, `calls_for()`, `last_request`, and sync/async `.stream()` on `MockMailjetClient`.
+
+### Pull Requests Merged
+
+- PR #203: Release 1.11.0.
+- PR #202: docs(text): add Diataxis reference tables and polish v1.11.0 documentation prose (11/11).
+- PR #201: ci(hardening): fix draft release lookup, extract stamp_sbom.py, harden scripts, and add \_json/webhook fuzzers (10/11).
+- PR #200: fix(dx): harden webhook signed_timestamp & PII repr, MockMailjetClient parity, and RFC 2606 samples (9/11).
+- PR #199: fix(transport): gate adapter retries via ContextVar, enforce stream/closed safety, and decouple .pyi stubs (8/11).
+- PR #198: fix(security): isolate per-call mTLS contexts, enforce TLS 1.2+ bounds, and harden RedactingFilter (7/11).
+- PR #196: docs(v1.11.0): add OpenAPI 114-path parity, release docs & CERT VU#691395 orjson quarantine (6/11).
+- PR #195: docs(samples): modernize all 16 sample scripts with typing and offline recipes (5/6).
+- PR #194: feat(dx): expand MockMailjetClient queuing/streaming and webhook payload helpers (4/6).
+- PR #193: feat(transport): add user_agent, weakref finalizers, PQC TLS, and stream-rewind retries (3/6).
+- PR #192: test(hygiene): add Client context-manager cleanup and optional httpx2 guards (2/6).
+- PR #191: ci(v1.11.0): add Python 3.11+ CI gates, quality scripts, and compat shims (1/6).
+- PR #189: build(deps): bump oss-fuzz-base/base-builder-python from `5a20f69` to `135280f` in /.clusterfuzzlite.
+- PR #188: build(deps): bump ossf/scorecard-action from 2.5.0 to 2.6.0.
+- PR #186: build(deps): bump the codeql-action group with 3 updates.
+- PR #185: build(deps): bump oss-fuzz-base/base-builder-python from `21f6fab` to `5a20f69` in /.clusterfuzzlite.
 
 ## [1.10.0] - 2026-11-23
 
