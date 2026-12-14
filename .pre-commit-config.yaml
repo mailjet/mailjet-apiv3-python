@@ -153,7 +153,6 @@ repos:
           - "requests>=2.33.0"
           - "typing-extensions>=4.7.1; python_version < '3.12'"
           - "httpx2>=2.7.0"
-          - "orjson>=3.10.0"
 
   - repo: https://github.com/woodruffw/zizmor-pre-commit
     rev: v1.32.0
@@ -192,7 +191,7 @@ repos:
           - hypothesis
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.5
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         name: "🐍 lint · Check with Ruff"

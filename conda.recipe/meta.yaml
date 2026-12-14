@@ -47,9 +47,11 @@ test:
   source_files:
     - .clusterfuzzlite/build.sh
     - pyproject.toml
+    - samples/
     - scripts/
     - tests/__init__.py
     - tests/fuzz/
+    - tests/integration/fixtures/openapi_operations_manifest.json
     - tests/unit/
   requires:
     - httpx2 >=2.7.0

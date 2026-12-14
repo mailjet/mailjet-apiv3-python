@@ -3,25 +3,49 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any, Final
-
-
-_orjson: Any
-try:
-    import orjson as _orjson_mod
-
-    _orjson = _orjson_mod
-except ImportError:  # pragma: no cover
-    _orjson = None
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+# Spec §S0 (EARS AC-2): Quarantine unpatched orjson <= 3.13.0 (CERT VU#691395).
+MIN_SAFE_ORJSON_VERSION: Final[tuple[int, int, int]] = (3, 13, 1)
+_VERSION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)")
+
+
+def _is_safe_orjson(mod: Any) -> bool:
+    """Return whether *mod* exposes a patched ``orjson`` version >= ``3.13.1``.
+
+    Args:
+        mod: Imported ``orjson`` module candidate to inspect.
+
+    Returns:
+        bool: ``True`` if ``mod.__version__`` parses to at least ``(3, 13, 1)``.
+    """
+    raw_version = getattr(mod, "__version__", None)
+    if not isinstance(raw_version, str):
+        return False
+    match = _VERSION_PREFIX_RE.match(raw_version)
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) >= MIN_SAFE_ORJSON_VERSION
+
+
+_orjson: Any
+try:
+    import orjson as _orjson_mod
+
+    _orjson = _orjson_mod if _is_safe_orjson(_orjson_mod) else None
+except ImportError:  # pragma: no cover
+    _orjson = None
+
+
 HAS_ORJSON: Final[bool] = _orjson is not None
 
-__all__ = ["HAS_ORJSON", "dumps", "loads"]
+__all__ = ["HAS_ORJSON", "MIN_SAFE_ORJSON_VERSION", "dumps", "loads"]
 
 
 def dumps(
