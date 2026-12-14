@@ -92,6 +92,8 @@ class Config:
         self._validate_int_min("pool_connections", self.pool_connections, 1)
         self._validate_int_min("pool_maxsize", self.pool_maxsize, 1)
         self._validate_int_min("max_retries", self.max_retries, 0, self.MAX_RETRIES_LIMIT)
+        self._validate_bool_flag("dry_run", self.dry_run)
+        self._validate_bool_flag("enable_security_audit", self.enable_security_audit)
         self._validate_bool_flag("warn_unclosed", self.warn_unclosed)
         self._validate_bool_flag("trust_env", self.trust_env)
 
@@ -132,7 +134,9 @@ class Config:
         parts: list[str] = []
         for field in fields(self):
             val = getattr(self, field.name)
-            if field.name == "auth" or any(tok in field.name.lower() for tok in ("secret", "password", "token")):
+            if field.name == "auth" or any(
+                tok in field.name.lower() for tok in ("secret", "password", "token", "key", "passwd", "pwd", "proxy")
+            ):
                 parts.append(f"{field.name}='***'")
             else:
                 parts.append(f"{field.name}={val!r}")

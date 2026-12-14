@@ -8,7 +8,9 @@ dynamic endpoint resolution, retries, and clean resource teardown.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import importlib
+import inspect
 import logging
 import sys
 import threading
@@ -63,10 +65,15 @@ from mailjet_rest.utils.retry import (
     snapshot_stream_offsets,
 )
 from mailjet_rest.utils.telemetry import extract_telemetry, log_api_response
-from mailjet_rest.utils.transport_security import build_httpx2_transport, coerce_httpx2_timeout
+from mailjet_rest.utils.transport_security import (
+    _DISABLE_ADAPTER_RETRIES,
+    build_httpx2_transport,
+    coerce_httpx2_timeout,
+)
 
 
 if TYPE_CHECKING:
+    import ssl
     from collections.abc import Callable
     from types import TracebackType
 
@@ -134,15 +141,23 @@ def _require_httpx2() -> Any:
     if "_httpx2" in globals():
         mod = globals()["_httpx2"]
         if mod is None:
-            msg = "AsyncClient requires 'httpx2>=2.0.0'. Install with: pip install 'mailjet-rest[async]'"
+            msg = "AsyncClient requires 'httpx2>=2.7.0'. Install with: pip install 'mailjet-rest[async]'"
             raise ImportError(msg)
         return mod
     return _compat_require_httpx2()
 
 
-def _emit_unclosed_warning(active_flag: list[bool], message: str) -> None:
+def _emit_unclosed_warning(
+    active_flag: list[bool],
+    message: str,
+    session_ref: Any = None,
+) -> None:
     """Emit ResourceWarning from weakref.finalize when the client is still active."""
     if active_flag[0]:
+        if session_ref is not None:
+            sess = session_ref()
+            if sess is not None and getattr(sess, "is_closed", False):
+                return
         warnings.warn(message, ResourceWarning, stacklevel=2)
 
 
@@ -245,16 +260,15 @@ class BaseClient:
             if ssl_context is not None:
                 kwargs["ssl_context"] = ssl_context
             return Config(**kwargs)
-        if user_agent is not None or warn_unclosed is not None or ssl_context is not None:
-            resolved_cfg = copy.copy(config)
+        if user_agent is not None or warn_unclosed is not None or ssl_context is not None or kwargs:
+            overrides: dict[str, Any] = dict(kwargs)
             if user_agent is not None:
-                resolved_cfg.user_agent = user_agent
+                overrides["user_agent"] = user_agent
             if warn_unclosed is not None:
-                resolved_cfg.warn_unclosed = warn_unclosed
+                overrides["warn_unclosed"] = warn_unclosed
             if ssl_context is not None:
-                resolved_cfg.ssl_context = ssl_context
-            resolved_cfg.__post_init__()
-            return resolved_cfg
+                overrides["ssl_context"] = ssl_context
+            return dataclasses.replace(config, **overrides)
         return config
 
     def __init__(
@@ -264,7 +278,7 @@ class BaseClient:
         *,
         user_agent: str | None = None,
         warn_unclosed: bool | None = None,
-        ssl_context: Any | None = None,
+        ssl_context: ssl.SSLContext | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize client configuration, TLS verification, and API credentials."""
@@ -310,7 +324,7 @@ class BaseClient:
         self._finalizer_active = [False]
         self._finalizer = None
 
-    def _arm_finalizer(self, message: str) -> None:
+    def _arm_finalizer(self, message: str, session_ref: Any = None) -> None:
         """Register weakref.finalize to emit ResourceWarning if garbage-collected unclosed."""
         if self._finalizer is not None and self._finalizer.alive:
             return
@@ -320,6 +334,7 @@ class BaseClient:
             _emit_unclosed_warning,
             self._finalizer_active,
             message,
+            session_ref,
         )
 
     def _disarm_finalizer(self) -> None:
@@ -446,6 +461,7 @@ class BaseClient:
         headers = {"User-Agent": self.config.effective_user_agent}
         if isinstance(self.auth, str):
             headers["Authorization"] = f"Bearer {self.auth}"
+        SecurityGuard.sanitize_headers(headers)
         return headers
 
     def _ping_url(self) -> str:
@@ -669,6 +685,7 @@ class Client(BaseClient):
                     closed_session = requests.Session()
                     closed_session.auth = None
                     closed_session.headers.clear()
+                    closed_session.trust_env = False
                     closed_session.close()
                     self._session = closed_session
                 else:
@@ -683,6 +700,8 @@ class Client(BaseClient):
     def session(self, value: requests.Session | None) -> None:
         with self._lock:
             self._session = value
+            if value is None:
+                self._disarm_finalizer()
 
     def __enter__(self) -> Self:
         """Enter the context manager and reset closed session state if re-entered.
@@ -736,10 +755,13 @@ class Client(BaseClient):
         url: str,
         headers: dict[str, Any],
         data: Any,
-        params: Mapping[str, str | None] | None,
+        params: Mapping[str, Any] | None,
         timeout: Any,
         **kwargs: Any,
     ) -> requests.Response:
+        if self._closed:
+            msg = "Cannot send a request, as the client has been closed."
+            raise RuntimeError(msg)
         req_verify, clean_headers, is_json, normalized_data, files = self._normalize_request_parts(
             headers, data, kwargs
         )
@@ -761,20 +783,24 @@ class Client(BaseClient):
         unseekable = has_unseekable_stream(None if is_json else normalized_data, files)
         initial_offsets = snapshot_stream_offsets(None if is_json else normalized_data, files)
         if unseekable or initial_offsets:
-            response: requests.Response = run_sync_with_retries(
-                _send,
-                method=str(method).upper(),
-                url=url,
-                raw_retries=self.config.max_retries,
-                max_retries_limit=Config.MAX_RETRIES_LIMIT,
-                allowed_methods=self._RETRY_ALLOWED_METHODS,
-                transient_status_codes=self._TRANSIENT_STATUS_CODES,
-                max_delay=self._MAX_RETRY_DELAY,
-                data=None if is_json else normalized_data,
-                files=files,
-                log=logger,
-                retryable_errors=(RequestsTimeout, RequestsConnectionError),
-            )
+            token = _DISABLE_ADAPTER_RETRIES.set(True)
+            try:
+                response: requests.Response = run_sync_with_retries(
+                    _send,
+                    method=str(method).upper(),
+                    url=url,
+                    raw_retries=self.config.max_retries,
+                    max_retries_limit=Config.MAX_RETRIES_LIMIT,
+                    allowed_methods=self._RETRY_ALLOWED_METHODS,
+                    transient_status_codes=self._TRANSIENT_STATUS_CODES,
+                    max_delay=self._MAX_RETRY_DELAY,
+                    data=None if is_json else normalized_data,
+                    files=files,
+                    log=logger,
+                    retryable_errors=(RequestsTimeout, RequestsConnectionError),
+                )
+            finally:
+                _DISABLE_ADAPTER_RETRIES.reset(token)
         else:
             response = _send()
         self._check_unexpected_redirect(url, response)
@@ -861,11 +887,22 @@ class AsyncClient(BaseClient):
         auth: AuthCredentials = None,
         config: Config | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        *,
+        user_agent: str | None = None,
+        warn_unclosed: bool | None = None,
+        ssl_context: ssl.SSLContext | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the asynchronous client (requires optional ``httpx2>=2.7.0``)."""
         _require_httpx2()
-        super().__init__(auth=auth, config=config, **kwargs)
+        super().__init__(
+            auth=auth,
+            config=config,
+            user_agent=user_agent,
+            warn_unclosed=warn_unclosed,
+            ssl_context=ssl_context,
+            **kwargs,
+        )
         self._custom_transport = transport
 
     def _init_runtime_state(self) -> None:
@@ -954,8 +991,13 @@ class AsyncClient(BaseClient):
             if self._session is None or getattr(self._session, "is_closed", False):
                 self._session = self._build_session()
                 if self.config.warn_unclosed:
+                    try:
+                        sess_ref: Any = weakref.ref(self._session)
+                    except TypeError:
+                        sess_ref = None
                     self._arm_finalizer(
-                        "Unclosed Mailjet AsyncClient session; call await client.aclose() or use 'async with'."
+                        "Unclosed Mailjet AsyncClient session; call await client.aclose() or use 'async with'.",
+                        sess_ref,
                     )
             return self._session
 
@@ -963,6 +1005,8 @@ class AsyncClient(BaseClient):
     def session(self, value: httpx2.AsyncClient | None) -> None:
         with self._lock:
             self._session = value
+            if value is None:
+                self._disarm_finalizer()
 
     async def __aenter__(self) -> Self:
         """Enter the async context manager and clear stale closed sessions on re-entry.
@@ -1093,9 +1137,12 @@ class AsyncClient(BaseClient):
         unseekable = has_unseekable_stream(data if "content" in req_kwargs else None, files)
         stream_reader = getattr(data, "read", None) if "content" in req_kwargs else None
         if callable(stream_reader):
-            import asyncio  # ruff: ignore[import-outside-top-level]
+            if inspect.iscoroutinefunction(stream_reader):
+                raw_chunk = await stream_reader()
+            else:
+                import asyncio  # ruff: ignore[import-outside-top-level]
 
-            raw_chunk = await asyncio.to_thread(stream_reader)
+                raw_chunk = await asyncio.to_thread(stream_reader)
             req_kwargs["content"] = raw_chunk.encode("utf-8") if isinstance(raw_chunk, str) else raw_chunk
         retry_data = None if callable(stream_reader) else data
 
