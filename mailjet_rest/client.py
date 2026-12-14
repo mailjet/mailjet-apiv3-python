@@ -1214,6 +1214,6 @@ def parse_response(response: requests.Response | httpx2.Response) -> Any:
         return response.text
 
 
-def logging_handler(client: Any) -> None:  # ruff: ignore[unused-function-argument]
+def logging_handler(client: Any) -> None:  # ruff: ignore[unused-function-parameter]
     """Legacy logging handler (deprecated)."""
     warnings.warn("logging_handler is deprecated.", DeprecationWarning, stacklevel=2)

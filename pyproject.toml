@@ -194,24 +194,24 @@ exclude = ["samples/*"]
 # Never enforce `E501` (line length violations).
 ignore = [
     # Architectural & backwards compatibility constraints
-    "builtin-argument-shadowing",                    # A002
+    "builtin-parameter-shadowing",                   # A002
     "any-type",                                      # ANN401
-    "boolean-type-hint-positional-argument",         # FBT001
-    "boolean-default-value-positional-argument",     # FBT002
-    "unused-noqa",                                   # RUF100
+    "boolean-annotated-positional-parameter",        # FBT001
+    "boolean-positional-parameter-default",          # FBT002
+    "unused-suppression-comment",                    # RUF100
     "async-function-with-timeout",                   # ASYNC109 (HTTP SDK methods accept timeout=)
     "deprecated-import",                             # UP035 (preserve typing_extensions compat blocks)
     "outdated-version-block",                        # UP036 (preserve generated stub & legacy py311 guards)
 
     # Complexity & Magic Numbers constraints for legacy SDK design
     "magic-value-comparison",                        # PLR2004
-    "too-many-arguments",                            # PLR0913
-    "too-many-positional-arguments",                 # PLR0917
+    "too-many-parameters",                           # PLR0913
+    "too-many-positional-parameters",                # PLR0917
 #   "too-many-statements-in-try-body",               # PLW0717
 
     # Missing Documentation constraints
     "missing-copyright-notice",                      # CPY001
-    "docstring-missing-exception",                   # DOC501
+    "undocumented-raised-exception",                 # DOC501
     "line-too-long",                                 # E501
 #   "docstring-missing-public-module",               # D100
 #   "docstring-missing-public-package",              # D104
@@ -266,7 +266,7 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "T20",    # Print statements in tests
     "TC",     # Type checking block constraints
     "boolean-positional-value-in-call",  # Intentional boolean boundary test vectors
-    "math-constant",                     # Literal '3.14' numeric parsing tests
+    "hardcoded-math-constant",           # Literal '3.14' numeric parsing tests
     "hardcoded-string-charset",          # Literal '0123456789' string truncation tests
     "shared-clock-mock",                 # Intentional time/asyncio clock isolation in unit tests
 ]
@@ -274,10 +274,10 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "D",      # Docstrings not required in stub files
     "DOC",
     "builtin-import-shadowing",   # Re-exported TimeoutError intentionally shadows builtin
-    "invalid-function-name",      # Generated ROUTE_MAP properties preserve camelCase route names
-    "invalid-argument-name",
+    "non-lowercase-function-name",  # Generated ROUTE_MAP properties preserve camelCase route names
+    "non-lowercase-parameter-name",
     "too-many-public-methods",
-    "unnecessary-default-type-args",  # Preserve 3-arg Generator for Python 3.10 compatibility
+    "unnecessary-default-type-arguments",  # Preserve 3-arg Generator for Python 3.10 compatibility
     "SLF",
 ]
     "scripts/*" = [

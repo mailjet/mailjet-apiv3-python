@@ -184,7 +184,7 @@ class RedactingFilter(logging.Filter):
     def _redact_str(data: str) -> str:
         try:
             return _get_secret_pattern().sub(r"\1\2********", data)
-        except Exception:  # ruff: ignore[blind-except]
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
             return "[REDACTION_FAILED_UNSAFE_STRING]"
 
     @classmethod
@@ -220,7 +220,7 @@ class RedactingFilter(logging.Filter):
 
         try:
             str_val = str(data)
-        except Exception:  # ruff: ignore[blind-except]
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
             return ""
 
         return self._redact_str_fast(str_val)
@@ -304,7 +304,7 @@ class RedactingFilter(logging.Filter):
         """
         try:
             self._scrub_record(record)
-        except Exception as e:  # ruff: ignore[blind-except]
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             # Failsafe: Never let logging filters crash application execution
             logging.getLogger(__name__).debug("Redaction filter failed: %s", e)
         return True
