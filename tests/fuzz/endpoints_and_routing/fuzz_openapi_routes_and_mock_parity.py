@@ -56,7 +56,9 @@ def _fuzz_routes_and_differential_parity(fdp: atheris.FuzzedDataProvider) -> Non
             ["application/problem+json", "application/merge-patch+json", "text/plain"]
         )
     if fdp.ConsumeBool():
-        header_variants[fdp.ConsumeUnicodeNoSurrogates(12) or "X-Fuzz"] = fdp.ConsumeUnicodeNoSurrogates(24)
+        extra_hdr_key = fdp.ConsumeUnicodeNoSurrogates(12) or "X-Fuzz"
+        if extra_hdr_key.lower() != "content-type":
+            header_variants[extra_hdr_key] = fdp.ConsumeUnicodeNoSurrogates(24)
 
     payload = {fdp.ConsumeUnicodeNoSurrogates(8) or "k": fdp.ConsumeUnicodeNoSurrogates(16)}
     extra_kwargs: dict[str, Any] = {}
@@ -108,7 +110,7 @@ def _fuzz_routes_and_differential_parity(fdp: atheris.FuzzedDataProvider) -> Non
 async def _fuzz_mock_sync_async_parity(fdp: atheris.FuzzedDataProvider) -> None:
     status = fdp.PickValueInList([200, 201, 204, 400, 401, 403, 404, 429, 500, 503])
     ep_name = fdp.PickValueInList(["send_v31", "contact", "template", fdp.ConsumeUnicodeNoSurrogates(16) or "sender"])
-    if ep_name.startswith("_"):
+    if ep_name.startswith("_") or hasattr(MockMailjetClient, ep_name):
         return
 
     sync_mock = MockMailjetClient(default_status=status)

@@ -39,8 +39,8 @@ def _fuzz_raw_loads(fdp: atheris.FuzzedDataProvider) -> None:
 
     try:
         reencoded = dumps(decoded, sort_keys=fdp.ConsumeBool())
-    except ValueError:
-        # Expected when raw JSON contained NaN/Infinity accepted by json.loads but rejected by dumps.
+    except (ValueError, TypeError, RecursionError):
+        # Expected when raw JSON contained NaN/Infinity or deep nesting rejected by dumps.
         return
 
     if not isinstance(reencoded, str):
@@ -66,7 +66,8 @@ def _fuzz_integer_bounds_and_roundtrip(fdp: atheris.FuzzedDataProvider) -> None:
         sign = -1 if fdp.ConsumeBool() else 1
         int_val = sign * (1 << shift) + fdp.ConsumeIntInRange(-1024, 1024)
 
-    key = fdp.ConsumeUnicodeNoSurrogates(16) or "id"
+    raw_key = fdp.ConsumeUnicodeNoSurrogates(16) or "id"
+    key = f"k_{raw_key}" if raw_key in {"text", "42"} else raw_key
     payload: dict[Any, Any] = {
         key: int_val,
         "text": fdp.ConsumeUnicodeNoSurrogates(32),

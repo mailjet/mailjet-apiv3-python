@@ -45,13 +45,17 @@ def _fuzz_verify_webhook_payload(fdp: atheris.FuzzedDataProvider) -> None:
         sig_key: fdp.ConsumeUnicodeNoSurrogates(80),
         ts_key: fdp.ConsumeUnicodeNoSurrogates(24),
     }
-    res = verify_webhook_payload(
-        payload,
-        fdp.ConsumeUnicodeNoSurrogates(24),
-        headers=chaotic_headers,
-        signed_timestamp=fdp.ConsumeBool(),
-        max_age_seconds=fdp.ConsumeIntInRange(-10, 600),
-    )
+    try:
+        res = verify_webhook_payload(
+            payload,
+            fdp.ConsumeUnicodeNoSurrogates(24),
+            headers=chaotic_headers,
+            signed_timestamp=fdp.ConsumeBool(),
+            max_age_seconds=fdp.ConsumeIntInRange(-10, 600),
+        )
+    except ValueError:
+        # Expected rejection when chaotic secret is blank or max_age_seconds < 0.
+        res = False
     if not isinstance(res, bool):
         msg = "verify_webhook_payload must always return bool"
         raise AssertionError(msg)

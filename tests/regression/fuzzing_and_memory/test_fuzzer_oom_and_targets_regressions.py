@@ -541,3 +541,99 @@ def test_all_fuzz_targets_document_empty_except_pass_handlers() -> None:
                     uncommented.append(f"{fuzz_file.name}:{node.lineno}")
 
     assert not uncommented, f"Empty except...pass handlers missing explanatory comments: {uncommented}"
+
+
+class _ScriptedFDP:
+    """Deterministic scripted FuzzedDataProvider for reproducing exact fuzzer collisions."""
+
+    def __init__(self, bools: list[bool], ints: list[int], strings: list[str], picked: list[Any] | None = None) -> None:
+        self._bools = list(bools)
+        self._ints = list(ints)
+        self._strings = list(strings)
+        self._picked = list(picked or [])
+
+    def ConsumeBool(self) -> bool:
+        return self._bools.pop(0) if self._bools else False
+
+    def ConsumeIntInRange(self, low: int, _high: int) -> int:
+        return self._ints.pop(0) if self._ints else low
+
+    def ConsumeUnicodeNoSurrogates(self, _count: int) -> str:
+        return self._strings.pop(0) if self._strings else ""
+
+    def ConsumeBytes(self, _count: int) -> bytes:
+        return b""
+
+    def PickValueInList(self, items: Any) -> Any:
+        if self._picked:
+            return self._picked.pop(0)
+        return list(items)[0]
+
+
+def test_fuzz_json_cflite_crash_960f6926_and_reserved_key_collisions() -> None:
+    """Regression test for ClusterFuzzLite crash-960f6926 in fuzz_json.py."""
+    _, injected = _ensure_atheris_stub()
+    prev_disable = logging.root.manager.disable
+    alias = "fuzz_json_under_test"
+    try:
+        mod = _load_fuzz_module("fuzz_json.py", alias)
+
+        # Replay exact ClusterFuzzLite crash artifact: AAr/dGV4dAoCClg=
+        mod.TestOneInput(base64.b64decode("AAr/dGV4dAoCClg="))
+
+        # Collision 1: raw_key == "text" with >64-bit int and empty trailing text
+        fdp_text = _ScriptedFDP(
+            bools=[False, False, False, False],
+            ints=[72, 0],
+            strings=["text", ""],
+        )
+        mod._fuzz_integer_bounds_and_roundtrip(fdp_text)
+
+        # Collision 2: raw_key == "42" with payload[42] = "non_str_key"
+        fdp_42 = _ScriptedFDP(
+            bools=[True, True, False],
+            ints=[],
+            strings=["42", "abc"],
+            picked=[9223372036854775808],
+        )
+        mod._fuzz_integer_bounds_and_roundtrip(fdp_42)
+    finally:
+        logging.disable(prev_disable)
+        sys.modules.pop(alias, None)
+        if injected:
+            sys.modules.pop("atheris", None)
+
+
+def test_fuzz_openapi_routes_duplicate_content_type_and_mock_attr_guards() -> None:
+    """Regression test for Content-Type header collision and MockMailjetClient attr guard."""
+    _, injected = _ensure_atheris_stub()
+    prev_disable = logging.root.manager.disable
+    alias = "fuzz_openapi_routes_under_test"
+    mod: Any = None
+    try:
+        mod = _load_fuzz_module("fuzz_openapi_routes_and_mock_parity.py", alias)
+
+        # Duplicate Content-Type with different casing ("Content-Type" + "content-type")
+        fdp_ct = _ScriptedFDP(
+            bools=[True, False, False, False, True, True],
+            ints=[],
+            strings=["application/json", "content-type", "k", "v", "s"],
+            picked=["send", "Content-Type", "application/problem+json", "s"],
+        )
+        mod._fuzz_routes_and_differential_parity(fdp_ct)
+
+        # Existing MockMailjetClient attributes must be skipped cleanly
+        for attr_name in ("route_responses", "close"):
+            fdp_attr = _ScriptedFDP(
+                bools=[],
+                ints=[0, 1, 1],
+                strings=[],
+                picked=[200, attr_name],
+            )
+            mod._loop.run_until_complete(mod._fuzz_mock_sync_async_parity(fdp_attr))
+    finally:
+        logging.disable(prev_disable)
+        if mod is not None:
+            _cleanup_async_fuzz_module(mod, alias)
+        if injected:
+            sys.modules.pop("atheris", None)
