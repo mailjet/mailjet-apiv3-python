@@ -7,8 +7,7 @@ We currently provide security updates for the active major version of the Mailje
 | Version  | Supported          |
 | -------- | ------------------ |
 | 1.11.x   | :white_check_mark: |
-| 1.10.x   | :white_check_mark: |
-| < 1.10.0 | :x:                |
+| < 1.11.0 | :x:                |
 
 # Vulnerability Disclosure
 
