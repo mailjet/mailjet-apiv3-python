@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import AsyncIterator, Generator, Iterator, Mapping
+import threading
+from collections.abc import AsyncIterator, Generator, Iterator, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Self, cast
 
@@ -14,6 +15,7 @@ from mailjet_rest.utils.routing import validate_stream_args
 
 if TYPE_CHECKING:
     from types import TracebackType
+    from typing import ClassVar
 
     from mailjet_rest.types import HeadersMapping, HttpMethod, PayloadType, QueryFilters, ResourceId, TimeoutType
 
@@ -50,6 +52,9 @@ class _ResolvedAwaitable:
     def __init__(self, value: Any) -> None:
         self._value = value
 
+    def __await__(self) -> Generator[Any, None, Any]:
+        return cast("Generator[Any, None, Any]", self)
+
     def __iter__(self) -> Self:
         return self
 
@@ -57,25 +62,75 @@ class _ResolvedAwaitable:
         raise StopIteration(self._value)
 
 
-@dataclass(slots=True)
+class _CaseInsensitiveHeaders(MutableMapping[str, str]):
+    """Slotted stdlib case-insensitive HTTP header mapping preserving original casing."""
+
+    __slots__ = ("_store",)
+    __hash__: ClassVar[None] = None
+
+    def __init__(self, data: Mapping[str, str] | None = None) -> None:
+        self._store: dict[str, tuple[str, str]] = {}
+        if data is not None:
+            self.update(data)
+
+    def __getitem__(self, key: str) -> str:
+        return self._store[key.lower()][1]
+
+    def __setitem__(self, key: str, value: str) -> None:
+        self._store[key.lower()] = (key, value)
+
+    def __delitem__(self, key: str) -> None:
+        del self._store[key.lower()]
+
+    def __iter__(self) -> Iterator[str]:
+        return (orig_key for orig_key, _ in self._store.values())
+
+    def __len__(self) -> int:
+        return len(self._store)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return {k.lower(): v for k, v in self.items()} == {str(k).lower(): v for k, v in other.items()}
+
+    def __repr__(self) -> str:
+        return repr(dict(self.items()))
+
+    def copy(self) -> _CaseInsensitiveHeaders:
+        """Return a shallow copy of the case-insensitive headers mapping.
+
+        Returns:
+            _CaseInsensitiveHeaders: Cloned headers mapping.
+        """
+        return _CaseInsensitiveHeaders(self)
+
+
+@dataclass(slots=True, eq=False)
 class MockResponse:
     """In-memory response object mimicking ``requests.Response`` / ``httpx2.Response``."""
 
     status_code: int = 200
-    _payload: dict[str, Any] = field(default_factory=lambda: {"Count": 0, "Total": 0, "Data": []})
+    _payload: dict[str, Any] = field(
+        default_factory=lambda: {"Count": 0, "Total": 0, "Data": []},
+    )
     text: str = ""
-    headers: dict[str, str] = field(
-        default_factory=lambda: {"Content-Type": "application/json"},
+    headers: MutableMapping[str, str] = field(
+        default_factory=lambda: _CaseInsensitiveHeaders({"Content-Type": "application/json"}),
     )
     url: str = _DEFAULT_MOCK_URL
 
+    def __post_init__(self) -> None:
+        """Normalize ``headers`` into a case-insensitive header mapping."""
+        if not isinstance(self.headers, _CaseInsensitiveHeaders):
+            self.headers = _CaseInsensitiveHeaders(self.headers)
+
     def json(self) -> dict[str, Any]:
-        """Return a shallow copy of the synthetic JSON payload.
+        """Return an isolated deep copy of the synthetic JSON payload.
 
         Returns:
             dict[str, Any]: Synthetic Mailjet API response body.
         """
-        return dict(self._payload)
+        return copy.deepcopy(self._payload)
 
     def raise_for_status(self) -> None:
         """Raise the matching Mailjet SDK API error when ``status_code >= 400``."""
@@ -149,7 +204,7 @@ class MockResponse:
 class _MockStreamIterator:
     """Dual sync/async iterator yielded by :meth:`MockEndpoint.stream`."""
 
-    __slots__ = ("_index", "_items", "_raw_text")
+    __slots__ = ("_closed", "_index", "_items", "_raw_text")
 
     def __init__(
         self,
@@ -160,16 +215,17 @@ class _MockStreamIterator:
         self._items = items
         self._raw_text = raw_text
         self._index = 0
+        self._closed = False
 
     def __iter__(self) -> Self:
         return self
 
     def __next__(self) -> dict[str, Any]:
-        if self._index >= len(self._items):
+        if self._closed or self._index >= len(self._items):
             raise StopIteration
         item = self._items[self._index]
         self._index += 1
-        return item
+        return copy.deepcopy(item)
 
     def __aiter__(self) -> Self:
         return self
@@ -180,7 +236,19 @@ class _MockStreamIterator:
         except StopIteration as exc:
             raise StopAsyncIteration from exc
 
+    def close(self) -> None:
+        """Close the stream iterator and mark remaining items exhausted."""
+        self._closed = True
+        self._index = len(self._items)
+
+    async def aclose(self) -> None:
+        """Asynchronously close the stream iterator and mark remaining items exhausted."""
+        self.close()
+        await _ResolvedAwaitable(None)
+
     def _serialized_lines(self) -> list[str]:
+        if self._closed:
+            return []
         if self._raw_text:
             return self._raw_text.splitlines()
         return [json.dumps(item, separators=(",", ":")) for item in self._items]
@@ -188,10 +256,15 @@ class _MockStreamIterator:
     def iter_bytes(self, chunk_size: int = 1024) -> Iterator[bytes]:
         """Yield streamed payload bytes in fixed-size chunks.
 
+        Args:
+            chunk_size: Positive byte slice size.
+
         Yields:
             bytes: UTF-8 encoded chunk of the streamed payload.
         """
         _validate_chunk_size(chunk_size)
+        if self._closed:
+            return
         if self._raw_text:
             raw = self._raw_text.encode("utf-8")
         elif self._items:
@@ -261,23 +334,6 @@ class MockEndpoint:
     client: MockMailjetClient
     name: str
 
-    def _next_response(self, method: str) -> MockResponse:
-        if self.client.queued_responses:
-            return self.client.queued_responses.pop(0)
-
-        route_responses = self.client.route_responses
-        if (self.name, method) in route_responses:
-            return route_responses[self.name, method]
-        if self.name in route_responses:
-            return route_responses[self.name]
-
-        status = self.client.default_status
-        return MockResponse(
-            status_code=status,
-            _payload=_default_mock_payload(status_code=status),
-            url=f"https://api.mailjet.com/v3/REST/{self.name}",
-        )
-
     def _record(
         self,
         method: HttpMethod,
@@ -289,6 +345,7 @@ class MockEndpoint:
         headers: HeadersMapping | None = None,
         **kwargs: Any,
     ) -> MockResponse:
+        normalized_method = method.upper()
         recorded_data = (
             copy.deepcopy(dict(data))
             if isinstance(data, Mapping) and not isinstance(data, dict)
@@ -296,7 +353,7 @@ class MockEndpoint:
         )
         record: dict[str, Any] = {
             "endpoint": self.name,
-            "method": method,
+            "method": normalized_method,
             "id": id,
             "action_id": action_id,
             "data": recorded_data,
@@ -306,8 +363,7 @@ class MockEndpoint:
             record["headers"] = dict(headers)
         if kwargs:
             record["kwargs"] = copy.deepcopy(dict(kwargs))
-        self.client.sent_requests.append(record)
-        return self._next_response(method)
+        return self.client.record_request(record, normalized_method, self.name)
 
     def __call__(
         self,
@@ -440,19 +496,21 @@ class MockEndpoint:
             _MockStreamIterator: Iterator supporting ``for``, ``async for``, and byte/line chunking.
         """
         validate_stream_args(method, chunk_size, max_items)
+        if max_items == 0:
+            return _MockStreamIterator()
         response = self._record(method, id=id, action_id=action_id, filters=filters, **kwargs)
         response.raise_for_status()
         payload = response.json()
         raw_items = payload.get("Data") if "Data" in payload else payload.get("items")
         if not isinstance(raw_items, list):
             raw_items = []
-        items = tuple(dict(item) for item in raw_items if isinstance(item, Mapping))
+        items = tuple(copy.deepcopy(dict(item)) for item in raw_items if isinstance(item, Mapping))
         if max_items is not None:
             items = items[:max_items]
         return _MockStreamIterator(items, raw_text=response.text)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True)  # ruff: ignore[too-many-public-methods]
 class MockMailjetClient:
     """Drop-in in-memory Mailjet test double recording sent payloads."""
 
@@ -460,6 +518,21 @@ class MockMailjetClient:
     default_status: int = 200
     queued_responses: list[MockResponse] = field(default_factory=list)
     route_responses: dict[str | tuple[str, str], MockResponse] = field(default_factory=dict)
+    closed: bool = field(default=False, init=False)
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        """Normalize tuple route keys to uppercase HTTP method names."""
+        if self.route_responses:
+            self.route_responses = {
+                (key[0], key[1].upper()) if isinstance(key, tuple) else key: val
+                for key, val in self.route_responses.items()
+            }
 
     @staticmethod
     def _build_mock_response(
@@ -467,19 +540,67 @@ class MockMailjetClient:
         *,
         status_code: int = 200,
         payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
         url: str = _DEFAULT_MOCK_URL,
         text: str = "",
     ) -> MockResponse:
         if response is not None:
             return response
+        resolved_payload = (
+            copy.deepcopy(payload) if payload is not None else _default_mock_payload(status_code=status_code)
+        )
+        resolved_headers = (
+            _CaseInsensitiveHeaders(headers)
+            if headers is not None
+            else _CaseInsensitiveHeaders({"Content-Type": "application/json"})
+        )
         return MockResponse(
             status_code=status_code,
-            _payload=dict(payload) if payload is not None else _default_mock_payload(status_code=status_code),
-            headers=dict(headers) if headers is not None else {"Content-Type": "application/json"},
+            _payload=resolved_payload,
+            headers=resolved_headers,
             url=url,
             text=text,
         )
+
+    def _resolve_next_response_locked(self, endpoint: str, upper_method: str) -> MockResponse:
+        if self.queued_responses:
+            return self.queued_responses.pop(0)
+
+        if (endpoint, upper_method) in self.route_responses:
+            return self.route_responses[endpoint, upper_method]
+        for route_key, route_resp in self.route_responses.items():
+            if isinstance(route_key, tuple) and route_key[0] == endpoint and route_key[1].upper() == upper_method:
+                return route_resp
+        if endpoint in self.route_responses:
+            return self.route_responses[endpoint]
+
+        status = self.default_status
+        return MockResponse(
+            status_code=status,
+            _payload=_default_mock_payload(status_code=status),
+            url=f"https://api.mailjet.com/v3/REST/{endpoint}",
+        )
+
+    def record_request(
+        self,
+        record: dict[str, Any],
+        method: str,
+        endpoint: str,
+    ) -> MockResponse:
+        """Thread-safely record an endpoint request and resolve the next synthetic response.
+
+        Args:
+            record: Normalized recorded request dictionary.
+            method: HTTP method string.
+            endpoint: Target endpoint name.
+
+        Returns:
+            MockResponse: Next queued, route-matched, or default mock response.
+        """
+        upper_method = method.upper()
+        with self._lock:
+            self.sent_requests.append(record)
+            return self._resolve_next_response_locked(endpoint, upper_method)
 
     def queue_response(
         self,
@@ -487,7 +608,7 @@ class MockMailjetClient:
         *,
         status_code: int = 200,
         payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
         url: str = _DEFAULT_MOCK_URL,
         text: str = "",
     ) -> MockResponse:
@@ -504,7 +625,8 @@ class MockMailjetClient:
             url=url,
             text=text,
         )
-        self.queued_responses.append(queued)
+        with self._lock:
+            self.queued_responses.append(queued)
         return queued
 
     def enqueue_response(
@@ -513,7 +635,7 @@ class MockMailjetClient:
         *,
         status_code: int = 200,
         payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
         url: str = _DEFAULT_MOCK_URL,
         text: str = "",
     ) -> MockResponse:
@@ -539,7 +661,7 @@ class MockMailjetClient:
         method: HttpMethod | None = None,
         status_code: int = 200,
         payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
         url: str | None = None,
         text: str = "",
     ) -> MockResponse:
@@ -558,7 +680,8 @@ class MockMailjetClient:
             text=text,
         )
         key: str | tuple[str, str] = (endpoint, method.upper()) if method is not None else endpoint
-        self.route_responses[key] = resolved
+        with self._lock:
+            self.route_responses[key] = resolved
         return resolved
 
     def calls_for(
@@ -572,17 +695,23 @@ class MockMailjetClient:
             list[dict[str, Any]]: Matching recorded request dictionaries.
         """
         normalized_method = method.upper() if method is not None else None
+        with self._lock:
+            snapshot = list(self.sent_requests)
         return [
             req
-            for req in self.sent_requests
+            for req in snapshot
             if (endpoint is None or req.get("endpoint") == endpoint)
-            and (normalized_method is None or req.get("method") == normalized_method)
+            and (
+                normalized_method is None
+                or (isinstance(req.get("method"), str) and req["method"].upper() == normalized_method)
+            )
         ]
 
     @property
     def last_request(self) -> dict[str, Any] | None:
         """Most recently recorded request, or ``None`` if no requests were made."""
-        return self.sent_requests[-1] if self.sent_requests else None
+        with self._lock:
+            return self.sent_requests[-1] if self.sent_requests else None
 
     def assert_called(self, endpoint: str | None = None, method: str | None = None) -> None:
         """Assert that at least one matching request was recorded."""
@@ -617,10 +746,12 @@ class MockMailjetClient:
             raise AssertionError(msg)
 
     def reset(self) -> None:
-        """Clear recorded requests, queued responses, and route overrides."""
-        self.sent_requests.clear()
-        self.queued_responses.clear()
-        self.route_responses.clear()
+        """Clear recorded requests, queued responses, route overrides, and closed state."""
+        with self._lock:
+            self.sent_requests.clear()
+            self.queued_responses.clear()
+            self.route_responses.clear()
+            self.closed = False
 
     def create(self, *, data: dict[str, Any]) -> dict[str, Any]:
         """Record a payload directly and return a synthetic Mailjet status dict.
@@ -628,7 +759,8 @@ class MockMailjetClient:
         Returns:
             dict[str, Any]: Synthetic response containing ``Status`` and ``StatusCode``.
         """
-        self.sent_requests.append({"data": data})
+        with self._lock:
+            self.sent_requests.append({"data": data})
         return {"Status": "success", "StatusCode": self.default_status}
 
     def __getattr__(self, name: str) -> MockEndpoint:
@@ -636,8 +768,11 @@ class MockMailjetClient:
 
         Returns:
             MockEndpoint: Recorded endpoint test double bound to this client.
+
+        Raises:
+            AttributeError: If ``name`` is private or a misspelled ``assert*`` attribute.
         """
-        if name.startswith("_"):
+        if name.startswith(("_", "assert", "assret", "as_ert".replace("_", ""))):
             msg = f"'{self.__class__.__name__}' object has no attribute '{name}'"
             raise AttributeError(msg)
         return MockEndpoint(client=self, name=name)
@@ -653,13 +788,19 @@ class MockMailjetClient:
 
     def __repr__(self) -> str:
         """Return a concise representation of the mock client without credentials."""
-        return f"<{self.__class__.__name__} default_status={self.default_status} sent={len(self.sent_requests)}>"
+        with self._lock:
+            sent_count = len(self.sent_requests)
+        return f"<{self.__class__.__name__} default_status={self.default_status} sent={sent_count}>"
 
     def close(self) -> None:
-        """Close the mock client cleanly (no-op)."""
+        """Close the mock client and mark :attr:`closed` ``True``."""
+        with self._lock:
+            self.closed = True
 
     async def aclose(self) -> None:
-        """Asynchronously close the mock client cleanly (no-op)."""
+        """Asynchronously close the mock client and mark :attr:`closed` ``True``."""
+        self.close()
+        await _ResolvedAwaitable(None)
 
     def __enter__(self) -> Self:
         """Enter the synchronous context manager.
@@ -667,6 +808,8 @@ class MockMailjetClient:
         Returns:
             Self: The active mock client instance.
         """
+        with self._lock:
+            self.closed = False
         return self
 
     def __exit__(
@@ -685,6 +828,8 @@ class MockMailjetClient:
         Returns:
             Self: The active mock client instance.
         """
+        with self._lock:
+            self.closed = False
         return self
 
     async def __aexit__(

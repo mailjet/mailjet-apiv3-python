@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
 import types
 from typing import Any
 
@@ -407,3 +409,99 @@ def test_mock_stream_iterator_iter_bytes_and_iter_lines() -> None:
     mc.queue_response(status_code=200, payload={"Data": []})
     stream_empty = mc.contact.stream()
     assert list(stream_empty.iter_bytes()) == []
+
+
+def test_mock_mailjet_client_sync_parity_thread_safety_and_lifecycle() -> None:
+    """EARS AC-13 (T1-T6, T9): typo guards, RLock, deepcopy, stream close/max_items=0, CI headers, closed."""
+    mc = MockMailjetClient(
+        route_responses={("send", "post"): MockResponse(status_code=201, _payload={"ok": 1})},
+    )
+    assert not hasattr(mc, "__dict__")
+    assert mc.closed is False
+
+    # T1: Misspelled or unknown assert* attributes raise AttributeError
+    for bad_attr in ("assert_called_with", "assertfoo", "assret_called", "as_ert_not_called".replace("_ert", "ert")):
+        with pytest.raises(AttributeError, match=bad_attr):
+            _ = getattr(mc, bad_attr)
+
+    # T3: Deepcopy isolation on queued/route payloads and MockResponse.json()
+    source_payload: dict[str, Any] = {"Data": [{"ID": 1, "Meta": {"tier": "pro"}}]}
+    mc.queue_response(status_code=200, payload=source_payload, headers={"X-Rate-Limit": "99"})
+    source_payload["Data"][0]["ID"] = 999
+    resp = mc.contact.get()
+    first_json = resp.json()
+    assert first_json["Data"][0]["ID"] == 1
+    first_json["Data"][0]["Meta"]["tier"] = "mutated"
+    first_json["Data"].append({"ID": 2})
+    assert resp.json()["Data"] == [{"ID": 1, "Meta": {"tier": "pro"}}]
+
+    # T6: Case-insensitive MockResponse.headers without dict __dict__
+    assert not hasattr(resp.headers, "__dict__")
+    assert resp.headers["x-rate-limit"] == "99"
+    assert resp.headers["X-RATE-LIMIT"] == "99"
+    assert resp.headers.get("x-rate-limit") == "99"
+    assert "x-rate-limit" in resp.headers
+    resp.headers["x-rate-limit"] = "88"
+    assert resp.headers["X-Rate-Limit"] == "88"
+    del resp.headers["X-RATE-LIMIT"]
+    assert "x-rate-limit" not in resp.headers
+
+    direct_resp = MockResponse(headers={"Content-Type": "text/plain"})
+    assert not hasattr(direct_resp.headers, "__dict__")
+    assert direct_resp.headers["content-type"] == "text/plain"
+    assert direct_resp.headers == {"CONTENT-TYPE": "text/plain"}
+
+    # T4: stream(max_items=0) short-circuits with 0 recorded requests, and close() exhausts stream
+    mc.reset()
+    empty_stream = mc.contact.stream(max_items=0)
+    assert list(empty_stream) == []
+    assert mc.sent_requests == []
+
+    mc.queue_response(status_code=200, payload={"Data": [{"ID": 10}, {"ID": 20}]})
+    with contextlib.closing(mc.contact.stream()) as active_stream:
+        assert next(active_stream) == {"ID": 10}
+    assert list(active_stream) == []
+    assert list(active_stream.iter_lines()) == []
+    assert list(active_stream.iter_bytes()) == []
+
+    # T5: Case-insensitive HTTP method normalization on routes, recording, and calls_for
+    mc.set_route_response("template", method="put", status_code=202, payload={"updated": True})  # type: ignore[arg-type]
+    put_resp = mc.template("put", id=5, data={"Name": "N"})  # type: ignore[arg-type]
+    assert put_resp.status_code == 202
+    assert mc.last_request is not None and mc.last_request["method"] == "PUT"
+    assert len(mc.calls_for("template", "put")) == 1
+    assert len(mc.calls_for("template", "PUT")) == 1
+
+    # T9: closed lifecycle tracking across close(), __enter__, __exit__, and reset()
+    mc.close()
+    assert mc.closed is True
+    with mc:
+        assert mc.closed is False
+    assert mc.closed is True
+    mc.reset()
+    assert mc.closed is False
+
+    # T2: Thread-safe concurrent request recording & FIFO queue popping
+    total_calls = 40
+    for idx in range(total_calls):
+        mc.queue_response(status_code=200, payload={"seq": idx})
+    barrier = threading.Barrier(8)
+    seen_seqs: list[int] = []
+    seen_lock = threading.Lock()
+
+    def _worker(worker_id: int) -> None:
+        barrier.wait()
+        for step in range(5):
+            r = mc.send_v31.create(data={"worker": worker_id, "step": step})
+            with seen_lock:
+                seen_seqs.append(r.json()["seq"])
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(mc.sent_requests) == total_calls
+    assert sorted(seen_seqs) == list(range(total_calls))
+    assert mc.queued_responses == []

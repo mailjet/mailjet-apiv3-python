@@ -223,6 +223,15 @@ def verify_contactslist(list_id: int, client: Client | MockMailjetClient | None 
     return (client or _get_client()).contactslist_verify.create(id=list_id)
 
 
+def _mask_email(raw_email: object) -> str:
+    """Mask an email address for console logging to avoid cleartext PII output."""
+    if not isinstance(raw_email, str) or "@" not in raw_email:
+        return "***"
+    local, _, domain = raw_email.partition("@")
+    prefix = local[0] if local else "*"
+    return f"{prefix}***@{domain}"
+
+
 def stream_all_contacts(
     start_offset: int = 0,
     batch_size: int = 100,
@@ -242,7 +251,8 @@ def stream_all_contacts(
     count = 0
     for contact in contact_stream:
         count += 1
-        print(f"[{count}] Contact ID: {contact.get('ID')} - Email: {contact.get('Email')}")
+        masked = _mask_email(contact.get("Email"))
+        print(f"[{count}] Contact ID: {contact.get('ID')} - Email: {masked}")
         if count >= 10:
             print("... stopped demo stream after 10 contacts.")
             break

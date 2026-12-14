@@ -1,4 +1,9 @@
-"""Webhook HMAC-SHA256 verification and payload parsing helpers."""
+"""Webhook HMAC-SHA256 verification and payload parsing helpers.
+
+Mailjet's Event API natively authenticates webhook callback URLs over HTTPS + HTTP Basic Auth.
+These helpers provide generic constant-time HMAC-SHA256 verification and replay-window guards
+for signed reverse-proxy, worker, or API gateway pipelines, alongside strict JSON event parsing.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +12,7 @@ import hmac
 import json
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final, NoReturn, NotRequired, TypedDict
 
 from mailjet_rest.errors import ApiError
@@ -52,14 +57,17 @@ class WebhookEvent:
     """Immutable, slotted representation of a validated Mailjet webhook event."""
 
     event: str
-    time: int | None
-    email: str | None
-    message_id: int | str | None
-    raw: dict[str, Any]
+    time: int | None = None
+    email: str | None = field(default=None, repr=False, compare=True, hash=True)
+    message_id: int | str | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, hash=False)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> WebhookEvent:
         """Construct a :class:`WebhookEvent` from a validated event mapping.
+
+        Args:
+            data: Validated or raw Mailjet webhook event mapping.
 
         Returns:
             WebhookEvent: Typed slotted webhook event instance.
@@ -117,6 +125,8 @@ def _validate_webhook_replay_args(
     timestamp_unix: int | None,
     max_age_seconds: int,
     signed_timestamp: bool,
+    *,
+    require_signed_timestamp: bool = True,
 ) -> None:
     if not isinstance(signed_timestamp, bool):
         msg = f"signed_timestamp must be bool, got {type(signed_timestamp).__name__}."  # type: ignore[unreachable]
@@ -125,7 +135,7 @@ def _validate_webhook_replay_args(
     if timestamp_unix is not None and (isinstance(timestamp_unix, bool) or not isinstance(timestamp_unix, int)):
         msg = f"timestamp_unix must be int or None, got {type(timestamp_unix).__name__}."
         raise TypeError(msg)
-    if signed_timestamp and timestamp_unix is None:
+    if require_signed_timestamp and signed_timestamp and timestamp_unix is None:
         msg = "timestamp_unix is required when signed_timestamp=True."
         raise ValueError(msg)
 
@@ -153,14 +163,29 @@ def verify_webhook_signature(
 ) -> bool:
     """Verify HMAC-SHA256 webhook digest via constant-time ``hmac.compare_digest``.
 
+    Note:
+        Mailjet's Event API natively authenticates webhook callback URLs via HTTPS + HTTP Basic
+        Auth; this helper provides generic HMAC-SHA256 verification for signed proxy or API
+        gateway pipelines.
+
     Warning:
         When ``signed_timestamp=False`` (raw payload MAC), ``timestamp_unix`` is NOT covered
         by the HMAC digest. Callers MUST parse ``timestamp_unix`` from inside the authenticated
         ``payload_bytes`` JSON (e.g. Mailjet's ``"time"`` field) rather than an unauthenticated
-        HTTP header, or pass ``signed_timestamp=True`` when signing ``f"{timestamp_unix}." + payload``.
+        HTTP header, or pass ``signed_timestamp=True`` when signing
+        ``f"{timestamp_unix}." + payload``.
+
+    Args:
+        payload_bytes: Raw HTTP request body bytes.
+        signature_header: Hex HMAC-SHA256 digest (optionally prefixed with ``sha256=``).
+        webhook_secret: Non-empty shared HMAC signing secret.
+        timestamp_unix: Optional Unix epoch timestamp for replay-window validation.
+        max_age_seconds: Maximum allowed timestamp skew in seconds.
+        signed_timestamp: Whether the MAC signs ``f"{timestamp_unix}." + payload_bytes``.
 
     Returns:
-        bool: True when the digest matches (and ``timestamp_unix`` is within ``max_age_seconds``).
+        bool: True when ``payload_bytes`` fits within :data:`MAX_WEBHOOK_PAYLOAD_BYTES`, the
+        digest matches, and ``timestamp_unix`` is within ``max_age_seconds``.
     """
     _validate_webhook_inputs(
         payload_bytes,
@@ -170,6 +195,8 @@ def verify_webhook_signature(
         max_age_seconds,
         signed_timestamp,
     )
+    if len(payload_bytes) > MAX_WEBHOOK_PAYLOAD_BYTES:
+        return False
 
     if timestamp_unix is not None and abs(int(time.time()) - timestamp_unix) > max_age_seconds:
         return False
@@ -186,24 +213,33 @@ def verify_webhook_signature(
     return hmac.compare_digest(expected_bytes, sig_bytes)
 
 
+def _raise_oversized_payload() -> NoReturn:
+    msg = "Webhook payload exceeds maximum allowed size."
+    raise WebhookVerificationError(msg)
+
+
 def _coerce_raw_payload_bytes(payload: bytes | bytearray | memoryview | str) -> bytes:
-    if isinstance(payload, (bytes, bytearray, memoryview)):
-        raw_bytes = bytes(payload)
-    elif isinstance(payload, str):
+    if isinstance(payload, memoryview):
+        if payload.nbytes > MAX_WEBHOOK_PAYLOAD_BYTES:
+            _raise_oversized_payload()
+        return bytes(payload)
+    if isinstance(payload, (bytes, bytearray)):
+        if len(payload) > MAX_WEBHOOK_PAYLOAD_BYTES:
+            _raise_oversized_payload()
+        return payload if type(payload) is bytes else bytes(payload)
+    if isinstance(payload, str):
+        if len(payload) > MAX_WEBHOOK_PAYLOAD_BYTES:
+            _raise_oversized_payload()
         try:
             raw_bytes = payload.encode("utf-8")
         except UnicodeEncodeError as exc:
             msg = "Webhook payload string contains invalid UTF-8 surrogates."
             raise WebhookVerificationError(msg) from exc
-    else:
-        msg = f"Webhook payload must be bytes or str, got {type(payload).__name__}."  # type: ignore[unreachable]
-        raise WebhookVerificationError(msg)
-
-    if len(raw_bytes) > MAX_WEBHOOK_PAYLOAD_BYTES:
-        msg = "Webhook payload exceeds maximum allowed size."
-        raise WebhookVerificationError(msg)
-
-    return raw_bytes
+        if len(raw_bytes) > MAX_WEBHOOK_PAYLOAD_BYTES:
+            _raise_oversized_payload()
+        return raw_bytes
+    msg = f"Webhook payload must be bytes or str, got {type(payload).__name__}."  # type: ignore[unreachable]
+    raise WebhookVerificationError(msg)
 
 
 def _lookup_header_ci(headers: Mapping[str, str] | None, header_name: str) -> str | None:
@@ -236,6 +272,23 @@ def _resolve_timestamp_from_headers(
         raise WebhookVerificationError(msg) from exc
 
 
+def _validate_payload_caller_args(
+    signature: str | None,
+    timestamp_unix: int | None,
+    max_age_seconds: int,
+    signed_timestamp: bool,
+) -> None:
+    if signature is not None and not isinstance(signature, str):
+        msg = f"signature_header must be str, got {type(signature).__name__}."  # type: ignore[unreachable]
+        raise TypeError(msg)
+    _validate_webhook_replay_args(
+        timestamp_unix,
+        max_age_seconds,
+        signed_timestamp,
+        require_signed_timestamp=False,
+    )
+
+
 def verify_webhook_payload(
     payload: bytes | bytearray | memoryview | str,
     webhook_secret: str,
@@ -250,15 +303,52 @@ def verify_webhook_payload(
 ) -> bool:
     """Verify a raw webhook payload (``bytes`` or ``str``) against case-insensitive headers.
 
+    Mailjet's Event API natively authenticates webhook URLs via HTTPS + HTTP Basic Auth; this
+    helper provides generic HMAC-SHA256 verification for signed proxy/gateway pipelines.
+    Unauthenticated ``timestamp_header_name`` headers are ignored unless ``signed_timestamp=True``.
+
+    Args:
+        payload: Raw HTTP request body (``bytes``, ``bytearray``, ``memoryview``, or ``str``).
+        webhook_secret: Non-empty shared HMAC signing secret.
+        headers: Optional HTTP headers mapping searched case-insensitively.
+        signature: Optional explicit hex digest overriding ``signature_header_name``.
+        signature_header_name: Header carrying the HMAC digest.
+        timestamp_header_name: Header carrying the Unix timestamp when ``signed_timestamp=True``.
+        timestamp_unix: Optional explicit Unix timestamp for replay-window validation.
+        max_age_seconds: Maximum allowed timestamp skew in seconds.
+        signed_timestamp: Whether the MAC signs ``f"{timestamp}." + payload`` and authenticates
+            ``timestamp_header_name``.
+
     Returns:
-        bool: ``True`` when the payload is within size bounds, well-formed, and passes HMAC + replay checks.
+        bool: ``True`` when the payload is within size bounds, well-formed, and passes HMAC and
+        replay checks.
+
+    Raises:
+        TypeError: If ``webhook_secret``, ``signature``, ``timestamp_unix``, or
+            ``signed_timestamp`` has an invalid type.
+        ValueError: If ``webhook_secret`` is empty/whitespace or ``max_age_seconds`` is negative.
     """
+    # Spec §S3 (EARS AC-11, AC-12)
+    if not isinstance(webhook_secret, str):
+        msg = f"webhook_secret must be str, got {type(webhook_secret).__name__}."  # type: ignore[unreachable]
+        raise TypeError(msg)
+    if not webhook_secret.strip():
+        msg = "webhook_secret must be a non-empty string."
+        raise ValueError(msg)
+    _validate_payload_caller_args(signature, timestamp_unix, max_age_seconds, signed_timestamp)
+
     try:
         raw_bytes = _coerce_raw_payload_bytes(payload)
         sig_value = signature if signature is not None else _lookup_header_ci(headers, signature_header_name)
         if sig_value is None:
             return False
-        resolved_ts = _resolve_timestamp_from_headers(headers, timestamp_unix, timestamp_header_name)
+        resolved_ts = (
+            _resolve_timestamp_from_headers(headers, timestamp_unix, timestamp_header_name)
+            if signed_timestamp
+            else timestamp_unix
+        )
+        if signed_timestamp and resolved_ts is None:
+            return False
         return verify_webhook_signature(
             raw_bytes,
             sig_value,
@@ -267,7 +357,7 @@ def verify_webhook_payload(
             max_age_seconds=max_age_seconds,
             signed_timestamp=signed_timestamp,
         )
-    except (WebhookVerificationError, TypeError, ValueError):
+    except WebhookVerificationError:
         return False
 
 
@@ -362,7 +452,20 @@ def parse_webhook_event(
 ) -> dict[str, Any]:
     """Verify (optional) and parse a single Mailjet webhook event dictionary.
 
-    Accepts either a single JSON event object or a single-element JSON event array.
+    Accepts either a single JSON event object or a single-element JSON event array. Mailjet's
+    Event API natively authenticates webhook URLs via HTTPS + HTTP Basic Auth; pass
+    ``webhook_secret`` only when verifying HMAC-SHA256 digests from a signed proxy/gateway.
+
+    Args:
+        payload: Raw webhook JSON body or pre-decoded event mapping/single-element list.
+        webhook_secret: Optional shared HMAC secret for signed proxy/gateway verification.
+        headers: Optional HTTP request headers mapping.
+        signature: Optional explicit hex HMAC digest.
+        signature_header_name: Header carrying the HMAC digest.
+        timestamp_header_name: Header carrying the Unix timestamp when ``signed_timestamp=True``.
+        timestamp_unix: Optional explicit Unix timestamp for replay-window validation.
+        max_age_seconds: Maximum allowed timestamp skew in seconds.
+        signed_timestamp: Whether the MAC signs ``f"{timestamp}." + payload``.
 
     Returns:
         dict[str, Any]: Validated shallow copy of the Mailjet webhook event.
@@ -405,6 +508,20 @@ def parse_webhook_batch(
     signed_timestamp: bool = False,
 ) -> list[dict[str, Any]]:
     """Verify (optional) and parse a Mailjet single-event or batched-array webhook payload.
+
+    Mailjet's Event API natively authenticates webhook URLs via HTTPS + HTTP Basic Auth; pass
+    ``webhook_secret`` only when verifying HMAC-SHA256 digests from a signed proxy/gateway.
+
+    Args:
+        payload: Raw webhook JSON body or pre-decoded event mapping/list.
+        webhook_secret: Optional shared HMAC secret for signed proxy/gateway verification.
+        headers: Optional HTTP request headers mapping.
+        signature: Optional explicit hex HMAC digest.
+        signature_header_name: Header carrying the HMAC digest.
+        timestamp_header_name: Header carrying the Unix timestamp when ``signed_timestamp=True``.
+        timestamp_unix: Optional explicit Unix timestamp for replay-window validation.
+        max_age_seconds: Maximum allowed timestamp skew in seconds.
+        signed_timestamp: Whether the MAC signs ``f"{timestamp}." + payload``.
 
     Returns:
         list[dict[str, Any]]: List of validated Mailjet webhook event dictionaries.

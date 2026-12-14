@@ -60,12 +60,22 @@ async def main() -> None:
         await _run_offline_mock(payload)
         return
 
-    from mailjet_rest import AsyncClient  # ruff: ignore[import-outside-top-level]
-
     tls_ctx = SecurityGuard.create_tls_context()
-    config = Config(max_retries=2, warn_unclosed=True, user_agent="async-sample/1.0", ssl_context=tls_ctx)
+    config = Config(
+        max_retries=2,
+        warn_unclosed=True,
+        user_agent="async-sample/1.0",
+        ssl_context=tls_ctx,
+    )
+    try:
+        from mailjet_rest import AsyncClient  # ruff: ignore[import-outside-top-level]
 
-    async with AsyncClient(auth=(api_key, api_secret), config=config) as client:
+        async_client = AsyncClient(auth=(api_key, api_secret), config=config)
+    except ImportError as exc:
+        print(f"Async extra not installed ({exc}). Run: pip install 'mailjet-rest[async]'")
+        return
+
+    async with async_client as client:
         if not await client.ping():
             print("Mailjet API ping failed; check credentials or connectivity.")
             return
@@ -89,7 +99,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except ImportError as exc:
-        print(f"Async extra not installed ({exc}). Run: pip install 'mailjet-rest[async]'")
+    asyncio.run(main())
