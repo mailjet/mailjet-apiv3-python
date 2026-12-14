@@ -24,7 +24,6 @@ dependencies:
   - responses
   # linters, formatters & typing (Aligned with pre-commit-config.yaml)
   - mypy
-  - ruff
   - types-requests
   # other
   - conda
@@ -37,9 +36,9 @@ dependencies:
       # Optional: requires Clang/libFuzzer; install via: pip install -e ".[fuzzing]"
       # - atheris
       - bandit
-      - orjson >=3.10.0
       - pip-audit
       - pyright
+      - ruff >=0.17.7
       - scalene >=2.4.0
       - slotscheck
       - snakeviz

@@ -16,9 +16,41 @@ import pytest
 
 import mailjet_rest._httpx_compat as httpx_compat
 import mailjet_rest._json as mj_json
+import mailjet_rest.utils.guardrails as guardrails_mod
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _make_fake_orjson(
+    version: Any = ...,
+    calls: list[tuple[str, Any]] | None = None,
+) -> types.ModuleType:
+    """Create a synthetic orjson module with optional __version__ and call tracking."""
+    fake_orjson = types.ModuleType("orjson")
+    if version is not ...:
+        fake_orjson.__version__ = version  # type: ignore[attr-defined]
+    fake_orjson.OPT_NON_STR_KEYS = 1  # type: ignore[attr-defined]
+    fake_orjson.OPT_SORT_KEYS = 2  # type: ignore[attr-defined]
+
+    def _fake_dumps(obj: Any, *, default: Any = None, option: int = 0) -> bytes:
+        if calls is not None:
+            calls.append(("dumps", (obj, default, option)))
+        return json.dumps(
+            obj,
+            sort_keys=bool(option & 2),
+            separators=(",", ":"),
+            default=default,
+        ).encode("utf-8")
+
+    def _fake_loads(data: str | bytes | bytearray) -> Any:
+        if calls is not None:
+            calls.append(("loads", data))
+        return json.loads(data)
+
+    fake_orjson.dumps = _fake_dumps  # type: ignore[attr-defined]
+    fake_orjson.loads = _fake_loads  # type: ignore[attr-defined]
+    return fake_orjson
 
 
 class TestJsonCompat:
@@ -59,8 +91,9 @@ class TestJsonCompat:
         assert mj_json.loads(bytearray(b'{"k": 3}')) == {"k": 3}
 
     def test_orjson_fast_path_with_fake_module_and_restore(self) -> None:
-        """Reloading _json with a fake orjson module exercises HAS_ORJSON and options."""
+        """Reloading _json with a patched fake orjson (>= 3.13.1) exercises HAS_ORJSON and options."""
         fake_orjson = types.ModuleType("orjson")
+        fake_orjson.__version__ = "3.13.1"  # type: ignore[attr-defined]
         fake_orjson.OPT_NON_STR_KEYS = 1  # type: ignore[attr-defined]
         fake_orjson.OPT_SORT_KEYS = 2  # type: ignore[attr-defined]
         calls: list[tuple[Any, Any, int]] = []
@@ -99,6 +132,79 @@ class TestJsonCompat:
             else:
                 sys.modules["orjson"] = saved_orjson
             importlib.reload(mj_json)
+
+    @pytest.mark.parametrize(
+        "unsafe_version",
+        [
+            "2.14.5",
+            "3.10.0",
+            "3.12.9",
+            "3.13.0",
+            "3.13.0post1",
+            ...,
+            123,
+            "3.13",
+            "v3.13.1",
+        ],
+    )
+    def test_unpatched_or_malformed_orjson_versions_are_quarantined(self, unsafe_version: Any) -> None:
+        """VU#691395 quarantine: versions < 3.13.1 or malformed set HAS_ORJSON=False and never invoke orjson."""
+        assert mj_json.MIN_SAFE_ORJSON_VERSION == (3, 13, 1)
+        calls: list[tuple[str, Any]] = []
+        fake_orjson = _make_fake_orjson(version=unsafe_version, calls=calls)
+        assert mj_json._is_safe_orjson(fake_orjson) is False
+
+        saved_orjson = sys.modules.get("orjson")
+        sys.modules["orjson"] = fake_orjson
+        try:
+            reloaded = importlib.reload(mj_json)
+            assert reloaded.HAS_ORJSON is False
+            assert reloaded._orjson is None
+            assert reloaded.dumps({"b": 1, "a": 2}, sort_keys=True) == '{"a":2,"b":1}'
+            assert reloaded.loads('{"a": 1}') == {"a": 1}
+            assert calls == []
+        finally:
+            if saved_orjson is None:
+                sys.modules.pop("orjson", None)
+            else:
+                sys.modules["orjson"] = saved_orjson
+            importlib.reload(mj_json)
+
+    @pytest.mark.parametrize("safe_version", ["3.13.1", "3.14.0", "4.0.0"])
+    def test_patched_orjson_versions_enable_fast_path(self, safe_version: str) -> None:
+        """Patched orjson releases (>= 3.13.1) set HAS_ORJSON=True and route dumps/loads through orjson."""
+        calls: list[tuple[str, Any]] = []
+        fake_orjson = _make_fake_orjson(version=safe_version, calls=calls)
+        assert mj_json._is_safe_orjson(fake_orjson) is True
+
+        saved_orjson = sys.modules.get("orjson")
+        sys.modules["orjson"] = fake_orjson
+        try:
+            reloaded = importlib.reload(mj_json)
+            assert reloaded.HAS_ORJSON is True
+            assert reloaded._orjson is fake_orjson
+            assert reloaded.dumps({"b": 1, "a": 2}, sort_keys=True) == '{"a":2,"b":1}'
+            assert reloaded.loads(b'{"a":1}') == {"a": 1}
+            assert [kind for kind, _ in calls] == ["dumps", "loads"]
+        finally:
+            if saved_orjson is None:
+                sys.modules.pop("orjson", None)
+            else:
+                sys.modules["orjson"] = saved_orjson
+            importlib.reload(mj_json)
+
+    def test_guardrails_canonical_json_bytes_honors_mj_json_monkeypatch(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """SecurityGuard._canonical_json_bytes dispatches through _json.dumps when mj_json._orjson is patched."""
+        calls: list[tuple[str, Any]] = []
+        fake_orjson = _make_fake_orjson(version="3.13.1", calls=calls)
+        monkeypatch.setattr(guardrails_mod, "_orjson", None)
+        monkeypatch.setattr(mj_json, "_orjson", fake_orjson)
+        assert guardrails_mod.SecurityGuard._canonical_json_bytes({"b": 1, "a": 2}) == b'{"a":2,"b":1}'
+        assert len(calls) == 1
+        assert calls[0][0] == "dumps"
 
 
 class TestHttpxCompat:

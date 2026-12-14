@@ -50,7 +50,7 @@ def test_pre_commit_pip_audit_declares_sdk_runtime_and_optional_dependencies() -
     hook_block = hook_match.group(0)
     assert "requests>=2.33.0" in hook_block
     assert "httpx2>=2.7.0" in hook_block
-    assert "orjson>=3.10.0" in hook_block
+    assert "orjson" not in hook_block
 
 
 # ==========================================
@@ -82,7 +82,9 @@ def test_conda_meta_yaml_optional_httpx2_and_git_describe_tag() -> None:
     assert source_files is not None
     sf_block = source_files.group(1)
     assert "- pyproject.toml" in sf_block
+    assert "- samples/" in sf_block
     assert "- tests/fuzz/" in sf_block
+    assert "- tests/integration/fixtures/openapi_operations_manifest.json" in sf_block
     assert "tests/fuzz/fuzz_*.py" not in sf_block
     assert "GIT_DESCRIBE_NUMBER" in meta
     assert "SETUPTOOLS_SCM_PRETEND_VERSION" in meta
@@ -105,7 +107,11 @@ def test_conda_environment_files_clean_of_selectors_and_aligned_with_pyproject()
     assert "# [py<312]" not in env_dev
     assert "coverage >=7.16.2" in env_dev
     assert "scalene >=2.4.0" in env_dev
-    assert "orjson >=3.10.0" in env_dev
+    assert "orjson" not in env_dev
+    assert "ruff >=0.17.7" in env_dev
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["optional-dependencies"]["speedups"] == []
 
 
 def test_clusterfuzzlite_build_sh_and_dockerfile_hardened() -> None:

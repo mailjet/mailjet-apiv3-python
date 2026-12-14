@@ -21,10 +21,10 @@ We implemented `__slots__` across the core `Client`, `Config`, and `Endpoint` in
 - **Attribute Access:** `__slots__` provides strictly faster attribute access than standard dictionary-backed classes.
 - *Optimization Note:* Eliminating per-instance dynamic dictionaries prevents memory bloat during high-throughput concurrent client sessions and avoids random garbage collection pauses.
 
-### 3. Allocation Avoidance, Optional `orjson` & Cold-Boot Optimization
+### 3. Allocation Avoidance, Optional `orjson` (`>= 3.13.1` Gate) & Cold-Boot Optimization
 
 - **Zero-Allocation Headers:** We use `types.MappingProxyType` for global constants (`_JSON_HEADERS`, `_TEXT_HEADERS`, and `_CSV_HEADERS`). The SDK avoids creating brand-new dictionaries from scratch for every single API call, unpacking these immutable proxies directly.
-- **Optional `orjson` Fast-Path (`mailjet-rest[speedups]`):** `mailjet_rest._json` accelerates JSON serialization/deserialization (`5.0x` faster `dumps`, `2.65x` faster `loads`) when `orjson>=3.10.0` is installed, with transparent standard library `json` fallback.
+- **Optional `orjson` Fast-Path (`mailjet-rest[speedups]` / `CERT VU#691395` Gate):** `mailjet_rest._json` accelerates JSON serialization/deserialization (`5.0x` faster `dumps`, `2.65x` faster `loads`) when a patched `orjson >= 3.13.1` release is installed. While `[speedups]` is temporarily suspended for `CERT VU#691395` (`PYSEC-2026-4403..4406` in `orjson <= 3.13.0`), `mailjet_rest._json` quarantines `orjson < 3.13.1` at import time (`HAS_ORJSON = False`) with transparent standard library `json` fallback.
 - **Optimized Imports:** By replacing module-level regular expression compilation (`re.compile`) with native string methods, cold-boot initialization time has been optimized, making the SDK highly suitable for Serverless/Lambda environments.
 - *Optimization Note:* Deferring redundant allocations and streaming constant proxies directly on the hot path keeps CPU caches warm and minimizes allocation footprints.
 
@@ -107,22 +107,22 @@ The post-`1.9.1` architecture (`Wave 3`–`Wave 6` + `MOD-03`/`MOD-06`) adds `As
 
 ### v1.10.0 vs. Current Refined (v1.11.0)
 
-Version `1.11.0` adds Python `3.11+` (`3.11`–`3.15` + free-threaded `3.14t`), CNSA 2.0 / PQC TLS group prioritization, `user_agent` prefixing, `ssl_context` injection, cycle-free `weakref.finalize` diagnostics, seekable stream-rewind retries, `mailjet_rest._json` (`orjson` + stdlib fallback), `verify_webhook_payload` / `parse_webhook_batch`, and expanded `MockMailjetClient` parity (`57` slotted classes across `22` modules via `slotscheck`, `0` `httpx2` imports on sync init):
+Version `1.11.0` adds Python `3.11+` (`3.11`–`3.15` + free-threaded `3.14t`), CNSA 2.0 / PQC TLS group prioritization, `user_agent` prefixing, `ssl_context` injection, cycle-free `weakref.finalize` diagnostics, seekable stream-rewind retries, `mailjet_rest._json` (`orjson >= 3.13.1` runtime gate quarantining `orjson <= 3.13.0` for `CERT VU#691395` + stdlib fallback), `verify_webhook_payload` / `parse_webhook_batch`, and expanded `MockMailjetClient` helpers (`57` classes scanned across `22` modules via `slotscheck`, `0` `httpx2` imports on sync init):
 
-| Metric                                                          | Baseline (`v1.10.0`)                 | Current Refined (`v1.11.0`)            | Delta / Notes                                 |
-| :-------------------------------------------------------------- | :----------------------------------- | :------------------------------------- | :-------------------------------------------- |
-| **Cold-Boot Profiler (`test_boot.py`)**                         | `0.2471 s` (`175,237` calls)         | `0.2624 s` (`175,990` calls)           | `+6.18%` (`+15.3 ms`), `+0.43%` calls         |
-| **Cold-Boot Wall-Clock (`test_boot.py`)**                       | `0.2631 s`                           | `0.2837 s`                             | `+7.83%` (`+20.6 ms`)                         |
-| **Sync Client Init `httpx2` Imports**                           | `0`                                  | **`0`**                                | PEP 562 lazy exports isolate `[async]`        |
-| **Routing Speed (`test_client_routing_speed`)**                 | `475.9 ns` mean (`400.0 ns` med)     | **`345.5 ns` mean (`300.0 ns` med)**   | **`-27.4%` mean (`-25.0%` median)**           |
-| **Request Cycle (`test_request_cycle_performance`)**            | `467.47 µs` mean (`413.79 µs` med)   | **`410.31 µs` mean (`381.62 µs` med)** | **`-12.2%` mean (`-7.8%` median)**            |
-| **Message Builder (`test_message_builder_performance`)**        | `6,565.0 ns` mean (`6,100.0 ns` med) | `6,763.5 ns` mean (`6,200.0 ns` med)   | `+3.0%` mean (`+1.6%` median)                 |
-| **Idempotency Fingerprint Hashing**                             | `9,539.7 ns` mean (`8,200.0 ns` med) | `10,173.2 ns` mean (`9,200.0 ns` med)  | `+6.6%` mean (`+12.2%` median)                |
-| **Concurrent Sync Throughput (50-req batch)**                   | `35.12 ms` mean (`33.00 ms` med)     | `35.29 ms` mean (`34.49 ms` med)       | `+0.5%` mean (`+4.5%` median)                 |
-| **`_json.dumps` (`orjson` vs `stdlib json`)**                   | `9.24 µs` (stdlib)                   | **`1.85 µs` (`orjson`)**               | **`-80.0%` (`5.0x` faster)**                  |
-| **`_json.loads` (`orjson` vs `stdlib json`)**                   | `6.49 µs` (stdlib)                   | **`2.45 µs` (`orjson`)**               | **`-62.2%` (`2.65x` faster)**                 |
-| **`verify_webhook_payload` + `parse_webhook_batch` (10-event)** | N/A                                  | **`47.82 µs`**                         | HMAC-SHA256 + `WebhookEvent` batch            |
-| **`MockMailjetClient` Queued Dispatch**                         | N/A                                  | **`14.56 µs`**                         | Zero-network `queue_response` + `send.create` |
+| Metric                                                          | Baseline (`v1.10.0`)                 | Current Refined (`v1.11.0`)            | Delta / Notes                                    |
+| :-------------------------------------------------------------- | :----------------------------------- | :------------------------------------- | :----------------------------------------------- |
+| **Cold-Boot Profiler (`test_boot.py`)**                         | `0.2471 s` (`175,237` calls)         | `0.2624 s` (`175,990` calls)           | `+6.18%` (`+15.3 ms`), `+0.43%` calls            |
+| **Cold-Boot Wall-Clock (`test_boot.py`)**                       | `0.2631 s`                           | `0.2837 s`                             | `+7.83%` (`+20.6 ms`)                            |
+| **Sync Client Init `httpx2` Imports**                           | `0`                                  | **`0`**                                | PEP 562 lazy exports isolate `[async]`           |
+| **Routing Speed (`test_client_routing_speed`)**                 | `475.9 ns` mean (`400.0 ns` med)     | **`345.5 ns` mean (`300.0 ns` med)**   | **`-27.4%` mean (`-25.0%` median)**              |
+| **Request Cycle (`test_request_cycle_performance`)**            | `467.47 µs` mean (`413.79 µs` med)   | **`410.31 µs` mean (`381.62 µs` med)** | **`-12.2%` mean (`-7.8%` median)**               |
+| **Message Builder (`test_message_builder_performance`)**        | `6,565.0 ns` mean (`6,100.0 ns` med) | `6,763.5 ns` mean (`6,200.0 ns` med)   | `+3.0%` mean (`+1.6%` median)                    |
+| **Idempotency Fingerprint Hashing**                             | `9,539.7 ns` mean (`8,200.0 ns` med) | `10,173.2 ns` mean (`9,200.0 ns` med)  | `+6.6%` mean (`+12.2%` median)                   |
+| **Concurrent Sync Throughput (50-req batch)**                   | `35.12 ms` mean (`33.00 ms` med)     | `35.29 ms` mean (`34.49 ms` med)       | `+0.5%` mean (`+4.5%` median)                    |
+| **`_json.dumps` (`orjson >= 3.13.1` vs `stdlib json`)**         | `9.24 µs` (stdlib)                   | **`1.85 µs` (`orjson >= 3.13.1`)**     | **`-80.0%` (`5.0x` faster; `<= 3.13.0` gated)**  |
+| **`_json.loads` (`orjson >= 3.13.1` vs `stdlib json`)**         | `6.49 µs` (stdlib)                   | **`2.45 µs` (`orjson >= 3.13.1`)**     | **`-62.2%` (`2.65x` faster; `<= 3.13.0` gated)** |
+| **`verify_webhook_payload` + `parse_webhook_batch` (10-event)** | N/A                                  | **`47.82 µs`**                         | HMAC-SHA256 + event batch                        |
+| **`MockMailjetClient` Queued Dispatch**                         | N/A                                  | **`14.56 µs`**                         | Zero-network `queue_response` + `send.create`    |
 
 *Note: Head-to-head measurements on Linux `x86_64` (`CPython 3.14.4`) via `tests/test_boot.py` and `pytest tests/test_perf.py --benchmark-only` (network-isolated mocked `responses`). Quality & security gates verified alongside benchmarks: `98.68%` total branch/statement coverage (`>= 93%` gate), `114/114` OpenAPI paths (`177` operations), `3,817`-entry `fuzzer.dict`, and `87.98%` `mutmut` kill rate.*
 

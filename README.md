@@ -92,7 +92,7 @@ See [MIGRATION.md](https://github.com/mailjet/mailjet-apiv3-python/blob/master/M
 - **Build backend:** `setuptools`, `wheel`, `setuptools-scm`
 - **Runtime:** `requests >=2.33.0`
 - **Optional async (`mailjet-rest[async]`):** `httpx2 >=2.7.0`
-- **Optional speedups (`mailjet-rest[speedups]`):** `orjson >=3.10.0` (fast canonical JSON idempotency fingerprinting)
+- **Optional speedups (`mailjet-rest[speedups]`):** Temporarily empty while upstream patches `CERT VU#691395` (`PYSEC-2026-4403..4406` in `orjson <= 3.13.0`); `mailjet_rest._json` quarantines `orjson < 3.13.1` to stdlib `json` and automatically re-enables the fast-path once `orjson >= 3.13.1` is installed.
 
 ### Test dependencies
 
@@ -113,7 +113,7 @@ pip install mailjet-rest
 # Optional async support (AsyncClient / AsyncEndpoint backed by httpx2>=2.7.0)
 pip install "mailjet-rest[async]"
 
-# Optional canonical JSON speedup (orjson>=3.10.0)
+# Optional JSON speedup extra (temporarily empty pending upstream patch for CERT VU#691395; runtime gate requires orjson>=3.13.1)
 pip install "mailjet-rest[speedups]"
 ```
 
@@ -546,26 +546,25 @@ with Client(auth=(api_key, api_secret)) as mailjet:
 ### Full list of supported endpoints
 
 > **Important:** Full runnable, offline-safe code examples for every supported area are available in [`samples/`](https://github.com/mailjet/mailjet-apiv3-python/tree/master/samples) (run all 16 via `./manage.sh test_examples`).
->
-> | Sample Script | Focus |
-> | :------------ | :---- |
 
-| `account_settings_sample.py` | Account profile & sender settings |
-| `async_client_sample.py` | `AsyncClient`, `ping()`, `.stream()` |
-| `batch_sample.py` | Batching, `SupportsRead` stream-rewind retries, `HAS_ORJSON` / `HAS_HTTPX2` |
-| `campaign_sample.py` | Campaign drafts & scheduling |
-| `contacts_sample.py` | Contacts v3/v4, lists, `.stream()` pagination |
-| `content_api_sample.py` | Content API `v1` templates & tokens |
-| `email_template_sample.py` | Template creation & detail content |
-| `getting_started_sample.py` | Basic Send API `v3.1` quickstart |
-| `messages_sample.py` | `MessageBuilder`, `SendPayloadBuilder`, attachments |
-| `new_sample.py` | `v1.11.0` `Config`, `user_agent`, `ssl_context`, `MockMailjetClient` |
-| `parse_api_sample.py` | Inbound Parse API routes |
-| `segments_sample.py` | Contact filter expressions |
-| `sender_and_domain_samples.py` | Sender addresses & DNS validation |
-| `smoke_readme_runner.py` | End-to-end offline/live README smoke suite |
-| `statistic_sample.py` | `statcounters` & `geostatistics` |
-| `webhooks_sample.py` | `verify_webhook_payload`, `parse_webhook_batch`, `WebhookEvent` |
+| Sample Script                  | Focus                                                                                                 |
+| :----------------------------- | :---------------------------------------------------------------------------------------------------- |
+| `account_settings_sample.py`   | Account profile & sender settings                                                                     |
+| `async_client_sample.py`       | `AsyncClient`, `ping()`, `.stream()`                                                                  |
+| `batch_sample.py`              | Batching, `SupportsRead` stream-rewind retries, `HAS_ORJSON` (`orjson >= 3.13.1` gate) / `HAS_HTTPX2` |
+| `campaign_sample.py`           | Campaign drafts & scheduling                                                                          |
+| `contacts_sample.py`           | Contacts v3/v4, lists, `.stream()` pagination                                                         |
+| `content_api_sample.py`        | Content API `v1` templates & tokens                                                                   |
+| `email_template_sample.py`     | Template creation & detail content                                                                    |
+| `getting_started_sample.py`    | Basic Send API `v3.1` quickstart                                                                      |
+| `messages_sample.py`           | `MessageBuilder`, `SendPayloadBuilder`, attachments                                                   |
+| `new_sample.py`                | `v1.11.0` `Config`, `user_agent`, `ssl_context`, `MockMailjetClient`                                  |
+| `parse_api_sample.py`          | Inbound Parse API routes                                                                              |
+| `segments_sample.py`           | Contact filter expressions                                                                            |
+| `sender_and_domain_samples.py` | Sender addresses & DNS validation                                                                     |
+| `smoke_readme_runner.py`       | End-to-end offline/live README smoke suite                                                            |
+| `statistic_sample.py`          | `statcounters` & `geostatistics`                                                                      |
+| `webhooks_sample.py`           | `verify_webhook_payload`, `parse_webhook_batch`, `WebhookEvent`                                       |
 
 ### Executable README (Smoke Test)
 
@@ -986,6 +985,8 @@ When calling retired Mailjet endpoints, the SDK executes the request but emits a
 Eliminate HTTP mocking boilerplate in unit tests using `MockMailjetClient` (`queue_response`, `set_route_response`, `sent_requests`, `calls_for`, `last_request`, `assert_called_once`, `reset`, and sync/async `.stream()`; note that because `Client` and `AsyncClient` use strict `__slots__`, patch methods at the class level via `unittest.mock.patch.object(Client, "api_call", ...)` rather than assigning `client.api_call = ...` on an instance), and verify + parse inbound webhook callbacks with `verify_webhook_payload()`, `parse_webhook_event()`, and `parse_webhook_batch()` (`WebhookEvent`, `WebhookVerificationError`, `MAX_WEBHOOK_PAYLOAD_BYTES`):
 
 ```python
+from typing import Any
+
 from mailjet_rest import (
     MAX_WEBHOOK_PAYLOAD_BYTES,
     MockMailjetClient,
@@ -1000,20 +1001,29 @@ from mailjet_rest import (
 
 with MockMailjetClient() as mock_client:
     mock_client.queue_response(MockResponse(200, {"Messages": [{"Status": "success"}]}))
-    mock_client.set_route_response("contact", MockResponse(200, {"Data": [{"Email": "a@example.com"}]}))
+    mock_client.set_route_response(
+        "contact",
+        MockResponse(200, {"Data": [{"Email": "a@example.com"}]}),
+    )
     res = mock_client.send_v31.create(data={"Messages": [{"Subject": "Hi"}]})
     assert res.status_code == 200
     mock_client.assert_called_once("send_v31", "POST")
-    assert mock_client.last_request() is not None
+    assert mock_client.last_request is not None
     assert len(mock_client.calls_for("send_v31")) == 1
     mock_client.reset()
 
-# 1. Verify HMAC signature + replay window + MAX_WEBHOOK_PAYLOAD_BYTES, then parse WebhookEvent(s)
-try:
-    if verify_webhook_payload(raw_body, signing_secret, headers=request_headers, max_age_seconds=300):
-        events: list[WebhookEvent] = parse_webhook_batch(raw_body)
-except WebhookVerificationError as exc:
-    print(f"Rejected webhook ({MAX_WEBHOOK_PAYLOAD_BYTES}B cap): {exc}")
+# 1. Verify HMAC + replay window + size cap (returns bool), then parse event dicts
+if verify_webhook_payload(
+    raw_body,
+    signing_secret,
+    headers=request_headers,
+    max_age_seconds=300,
+):
+    try:
+        raw_events: list[dict[str, Any]] = parse_webhook_batch(raw_body)
+        events = [WebhookEvent.from_dict(item) for item in raw_events]
+    except WebhookVerificationError as exc:
+        print(f"Malformed webhook JSON ({MAX_WEBHOOK_PAYLOAD_BYTES}B cap): {exc}")
 
 # 2. Or verify the raw signature only
 is_valid = verify_webhook_signature(
@@ -1027,7 +1037,7 @@ is_valid = verify_webhook_signature(
 
 ## Type Hinting
 
-This SDK ships PEP 561 `py.typed` metadata with inline PEP 484 annotations and hover docstrings across all 22 modules, deterministic `.pyi` stubs only for dynamic `__getattr__` route dispatch (2 `.pyi` stubs: `mailjet_rest/__init__.pyi` and `mailjet_rest/client.pyi`), and consolidated `TypedDict` DTOs in `mailjet_rest.types` (e.g., `SendV31Payload`, `SendV31Response`, `ContactPayload`, `V1TemplatePayload`). Static type checkers (`mypy --strict`, `pyright`) and IDEs get full autocompletion for all 89 registered routes on both `Client` and `AsyncClient`, plus `client.available_endpoints` for runtime discovery. Contributors can verify route parity with `python scripts/verify_openapi_parity.py --allow-missing-specs`.
+This SDK ships PEP 561 `py.typed` metadata with inline PEP 484 annotations across all 22 modules and 3 deterministic `.pyi` stubs (`mailjet_rest/__init__.pyi`, `mailjet_rest/client.pyi`, and `mailjet_rest/endpoint.pyi`). Consolidated `TypedDict` DTOs in `mailjet_rest.types` (such as `SendV31Payload`, `SendV31Response`, `ContactPayload`, and `V1TemplatePayload`) pair with `mypy --strict` and `pyright` to provide IDE autocompletion across all 89 routes on `Client` and `AsyncClient`, plus `client.available_endpoints` (verified via `python scripts/verify_openapi_parity.py --allow-missing-specs`).
 
 ## License
 

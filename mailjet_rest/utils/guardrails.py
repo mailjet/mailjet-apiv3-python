@@ -22,7 +22,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 from urllib.parse import quote, unquote, urlparse
 
-from mailjet_rest._json import _orjson as _default_orjson, dumps as _json_dumps
+import mailjet_rest._json as _mj_json
 from mailjet_rest.utils.filesystem_security import (
     check_file_size as _check_file_size,
     validate_attachment_path as _validate_attachment_path,
@@ -58,6 +58,8 @@ if TYPE_CHECKING:
     )
 
 
+_default_orjson: Any = _mj_json._orjson  # ruff: ignore[private-member-access]
+_json_dumps = _mj_json.dumps
 _orjson: Any = _default_orjson
 
 
@@ -609,7 +611,7 @@ class SecurityGuard(metaclass=_LazyGuardMeta):
 
     @staticmethod
     def _canonical_json_bytes(safe_payload: Any) -> bytes:
-        if _orjson is None:
+        if _orjson is None and _mj_json._orjson is None:  # ruff: ignore[private-member-access]
             return json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
         return _json_dumps(safe_payload, sort_keys=True, default=str).encode("utf-8")
 

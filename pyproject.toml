@@ -95,7 +95,7 @@ linting = [
     "pre-commit",
     "pyright",
     "python-dotenv>=1.2.2",
-    "ruff",
+    "ruff>=0.17.7",
     "slotscheck",
     "types-requests",
     "vulture",
@@ -137,9 +137,8 @@ other = [
     "types-jsonschema",
 ]
 
-speedups = [
-    "orjson>=3.10.0",
-]
+# Temporarily empty until upstream patches CERT VU#691395 (PYSEC-2026-4403..4406 in orjson <=3.13.0).
+speedups = []
 
 [tool.ruff]
 # Exclude a variety of commonly ignored directories.
