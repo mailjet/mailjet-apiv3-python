@@ -2,8 +2,7 @@
 
 Reads ``coverage.json`` (or generates it via ``coverage json`` when ``.coverage``
 is present), prints a sorted per-file coverage table, and exits ``1`` if any
-module under ``mailjet_rest/`` (excluding ``samples/*``) is below
-``--min-coverage`` (default ``93.0``).
+module under ``mailjet_rest/`` is below ``--min-coverage`` (default ``93.0``).
 """
 
 from __future__ import annotations
@@ -35,25 +34,25 @@ class FileCoverageRow:
 
 
 def _ensure_coverage_json(coverage_json_path: Path, repo_root: Path) -> None:
-    if coverage_json_path.is_file():
+    resolved_json = coverage_json_path.resolve()
+    if resolved_json.is_file():
         return
     dot_cov = repo_root / ".coverage"
     has_parallel_cov = any(repo_root.glob(".coverage.*"))
     if not dot_cov.is_file() and not has_parallel_cov:
         msg = (
-            f"Neither {coverage_json_path} nor {dot_cov} exists. "
-            "Run pytest with --cov=mailjet_rest --cov-report=json first."
+            f"Neither {resolved_json} nor {dot_cov} exists. Run pytest with --cov=mailjet_rest --cov-report=json first."
         )
         raise FileNotFoundError(msg)
     if has_parallel_cov:
-        subprocess.run(  # nosec B603
+        subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
             [sys.executable, "-m", "coverage", "combine"],
             cwd=repo_root,
             check=True,
             timeout=120,
         )
     subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
-        [sys.executable, "-m", "coverage", "json", "-o", str(coverage_json_path)],
+        [sys.executable, "-m", "coverage", "json", "-o", str(resolved_json)],
         cwd=repo_root,
         check=True,
         timeout=120,
@@ -67,7 +66,7 @@ def _normalize_rel_path(raw_path: str, repo_root: Path) -> str:
             return candidate.resolve().relative_to(repo_root.resolve()).as_posix()
         except ValueError:
             return candidate.as_posix()
-    return raw_path.replace("\\", "/").lstrip("./")
+    return raw_path.replace("\\", "/").removeprefix("./")
 
 
 def evaluate_per_file_coverage(
@@ -85,6 +84,7 @@ def evaluate_per_file_coverage(
     Returns:
         tuple[bool, list[FileCoverageRow]]: Overall pass flag and sorted file rows.
     """
+    coverage_json_path = coverage_json_path.resolve()
     _ensure_coverage_json(coverage_json_path, repo_root)
     payload: dict[str, Any] = json.loads(coverage_json_path.read_text(encoding="utf-8"))
     files_obj = payload.get("files", {})
@@ -93,8 +93,6 @@ def evaluate_per_file_coverage(
     for raw_name, file_data in files_obj.items():
         rel_path = _normalize_rel_path(str(raw_name), repo_root)
         if not rel_path.startswith("mailjet_rest/") or not rel_path.endswith(".py"):
-            continue
-        if rel_path.startswith("mailjet_rest/samples/"):
             continue
         summary = file_data.get("summary", {})
         pct = float(summary.get("percent_covered", 0.0))
@@ -130,6 +128,9 @@ def _format_table(rows: list[FileCoverageRow], min_coverage: float) -> str:
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for the per-file coverage gate.
 
+    Args:
+        argv: Optional CLI argument vector; defaults to ``sys.argv[1:]``.
+
     Returns:
         int: Process exit code (``0`` if all files pass, ``1`` otherwise).
     """
@@ -160,8 +161,14 @@ def main(argv: list[str] | None = None) -> int:
         ok, rows = evaluate_per_file_coverage(
             coverage_json_path=args.coverage_json,
             min_coverage=float(args.min_coverage),
+            repo_root=REPO_ROOT,
         )
-    except (FileNotFoundError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+    except (
+        FileNotFoundError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        json.JSONDecodeError,
+    ) as exc:
         if args.emit_json:
             sys.stdout.write(json.dumps({"ok": False, "error": str(exc)}, indent=2) + "\n")
         else:

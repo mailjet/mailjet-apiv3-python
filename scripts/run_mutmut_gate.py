@@ -20,13 +20,25 @@ from typing import Any, Final
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 DEFAULT_MIN_KILL_RATE: Final[float] = 80.0
 _STATUS_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r":\s*(killed|survived|timeout|segfault|suspicious|skipped|not[_\s]checked|no tests)\b",
+    r":\s*(killed|survived|timeout|segfault|suspicious|skipped|not[_\s]checked|no tests)\s*$",
     re.IGNORECASE,
 )
 _V2_SUMMARY_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(killed|survived|timeout|segfault|suspicious|skipped|not[_\s]checked)\s*[:=]\s*(\d+)",
     re.IGNORECASE,
 )
+
+
+def _empty_status_counts() -> dict[str, int]:
+    return {
+        "killed": 0,
+        "survived": 0,
+        "timeout": 0,
+        "segfault": 0,
+        "suspicious": 0,
+        "skipped": 0,
+        "not_checked": 0,
+    }
 
 
 def parse_mutmut_results(output: str) -> dict[str, int]:
@@ -38,15 +50,7 @@ def parse_mutmut_results(output: str) -> dict[str, int]:
     Returns:
         dict[str, int]: Counts keyed by normalized mutant status.
     """
-    counts: dict[str, int] = {
-        "killed": 0,
-        "survived": 0,
-        "timeout": 0,
-        "segfault": 0,
-        "suspicious": 0,
-        "skipped": 0,
-        "not_checked": 0,
-    }
+    counts = _empty_status_counts()
     for line in output.splitlines():
         match = _STATUS_LINE_RE.search(line)
         if match:
@@ -82,6 +86,86 @@ def _cleanup_mutmut_artifacts(repo_root: Path) -> None:
     (repo_root / ".mutmut-cache").unlink(missing_ok=True)
 
 
+def _run_subprocess(
+    cmd: list[str],
+    repo_root: Path,
+    *,
+    timeout: int,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
+        cmd,
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+    )
+
+
+def _execute_mutmut_commands(
+    run_cmd: list[str],
+    repo_root: Path,
+) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
+    run_proc = _run_subprocess(run_cmd, repo_root, timeout=600)
+    results_proc = _run_subprocess(
+        [sys.executable, "-m", "mutmut", "results", "--all", "true"],
+        repo_root,
+        timeout=60,
+    )
+    if results_proc.returncode != 0 and not results_proc.stdout.strip():
+        results_proc = _run_subprocess(
+            [sys.executable, "-m", "mutmut", "results"],
+            repo_root,
+            timeout=60,
+        )
+    return run_proc, results_proc
+
+
+def _build_timeout_report(
+    exc: subprocess.TimeoutExpired,
+    *,
+    min_kill_rate: float,
+) -> dict[str, Any]:
+    cmd_str = " ".join(str(part) for part in exc.cmd) if isinstance(exc.cmd, (list, tuple)) else str(exc.cmd)
+    timeout_detail = f"Mutmut command timed out after {exc.timeout}s: {cmd_str}"
+    raw_err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+    stderr_msg = "\n".join(part.strip() for part in (timeout_detail, raw_err) if part and part.strip())
+    return {
+        "ok": False,
+        "min_kill_rate": min_kill_rate,
+        "kill_rate": 0.0,
+        "counts": _empty_status_counts(),
+        "mutmut_run_returncode": None,
+        "mutmut_results_returncode": None,
+        "timed_out": True,
+        "error": timeout_detail,
+        "stderr": stderr_msg,
+    }
+
+
+def _build_mutmut_report(
+    run_proc: subprocess.CompletedProcess[str],
+    results_proc: subprocess.CompletedProcess[str],
+    *,
+    min_kill_rate: float,
+) -> tuple[int, dict[str, Any]]:
+    counts = parse_mutmut_results(results_proc.stdout)
+    kill_rate = compute_kill_rate(counts)
+    tested_total = counts["killed"] + counts["timeout"] + counts["segfault"] + counts["survived"] + counts["suspicious"]
+    ok = kill_rate >= min_kill_rate and tested_total > 0
+    stderr_msg = "\n".join(part.strip() for part in (run_proc.stderr, results_proc.stderr) if part and part.strip())
+    report: dict[str, Any] = {
+        "ok": ok,
+        "min_kill_rate": min_kill_rate,
+        "kill_rate": round(kill_rate, 2),
+        "counts": counts,
+        "mutmut_run_returncode": run_proc.returncode,
+        "mutmut_results_returncode": results_proc.returncode,
+        "stderr": stderr_msg,
+    }
+    return (0 if ok else 1), report
+
+
 def run_mutmut_gate(
     *,
     min_kill_rate: float = DEFAULT_MIN_KILL_RATE,
@@ -96,7 +180,7 @@ def run_mutmut_gate(
         min_kill_rate: Minimum required kill rate percentage.
         clean: Whether to remove ``mutants/`` and ``.mutmut-cache`` in ``finally``.
         max_children: Optional ``--max-children`` worker count passed to ``mutmut run``.
-        paths_to_mutate: Optional path filter arguments passed to ``mutmut run``.
+        paths_to_mutate: Optional path filter arguments passed after ``--`` to ``mutmut run``.
         repo_root: Repository root directory.
 
     Returns:
@@ -106,51 +190,14 @@ def run_mutmut_gate(
     if max_children is not None:
         run_cmd.extend(["--max-children", str(max_children)])
     if paths_to_mutate:
-        run_cmd.extend(paths_to_mutate)
+        run_cmd.extend(["--", *paths_to_mutate])
 
     try:
-        run_proc = subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
-            run_cmd,
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=600,
-        )
-        results_proc = subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
-            [sys.executable, "-m", "mutmut", "results", "--all", "true"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-        )
-        if results_proc.returncode != 0 and not results_proc.stdout.strip():
-            results_proc = subprocess.run(  # nosec B603  # ruff: ignore[subprocess-without-shell-equals-true]
-                [sys.executable, "-m", "mutmut", "results"],
-                cwd=repo_root,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-        counts = parse_mutmut_results(results_proc.stdout)
-        kill_rate = compute_kill_rate(counts)
-        tested_total = (
-            counts["killed"] + counts["timeout"] + counts["segfault"] + counts["survived"] + counts["suspicious"]
-        )
-        ok = kill_rate >= min_kill_rate and tested_total > 0
-        stderr_msg = "\n".join(part.strip() for part in (run_proc.stderr, results_proc.stderr) if part and part.strip())
-        report: dict[str, Any] = {
-            "ok": ok,
-            "min_kill_rate": min_kill_rate,
-            "kill_rate": round(kill_rate, 2),
-            "counts": counts,
-            "mutmut_run_returncode": run_proc.returncode,
-            "mutmut_results_returncode": results_proc.returncode,
-            "stderr": stderr_msg,
-        }
-        return (0 if ok else 1), report
+        try:
+            run_proc, results_proc = _execute_mutmut_commands(run_cmd, repo_root)
+        except subprocess.TimeoutExpired as exc:
+            return 1, _build_timeout_report(exc, min_kill_rate=min_kill_rate)
+        return _build_mutmut_report(run_proc, results_proc, min_kill_rate=min_kill_rate)
     finally:
         if clean:
             _cleanup_mutmut_artifacts(repo_root)
@@ -158,6 +205,9 @@ def run_mutmut_gate(
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for the mutmut mutation testing gate.
+
+    Args:
+        argv: Optional CLI argument vector; defaults to ``sys.argv[1:]``.
 
     Returns:
         int: Process exit code (``0`` on pass, ``1`` on fail).

@@ -172,7 +172,7 @@ def test_fuzz_suite_scope_organization_and_unique_basenames_gate() -> None:
         assert len(scope_fuzzers) >= 3, f"Expected >= 3 fuzzers in {scope_dir}, got {len(scope_fuzzers)}"
         all_fuzzers.extend(scope_fuzzers)
 
-    assert len(all_fuzzers) == 36
+    assert len(all_fuzzers) == 37
     basenames = [p.name for p in all_fuzzers]
     assert len(basenames) == len(set(basenames)), f"Duplicate fuzzer basenames collide in build.sh/logs: {basenames}"
 
@@ -180,7 +180,7 @@ def test_fuzz_suite_scope_organization_and_unique_basenames_gate() -> None:
 def test_all_fuzz_targets_scope_instrumentation_to_mailjet_rest() -> None:
     """Ensure every Atheris target scopes import instrumentation to mailjet_rest and avoids instrument_all()."""
     fuzz_files = sorted(Path("tests/fuzz").rglob("fuzz_*.py"))
-    assert len(fuzz_files) == 36
+    assert len(fuzz_files) == 37
 
     for fuzz_file in fuzz_files:
         tree = ast.parse(fuzz_file.read_text(encoding="utf-8"), filename=str(fuzz_file))
@@ -233,6 +233,8 @@ def _import_fuzz_target(mod_name: str) -> Any:
         return importlib.import_module("tests.fuzz.security_and_guardrails.fuzz_transport_security")
     if mod_name == "tests.fuzz.security_and_guardrails.fuzz_multipart_and_filesystem":
         return importlib.import_module("tests.fuzz.security_and_guardrails.fuzz_multipart_and_filesystem")
+    if mod_name == "tests.fuzz.clients.fuzz_json":
+        return importlib.import_module("tests.fuzz.clients.fuzz_json")
     msg = f"Unexpected fuzz module: {mod_name!r}"
     raise ImportError(msg)
 
@@ -452,7 +454,7 @@ def test_fuzz_webhooks_target_smoke() -> None:
         sys.modules.pop(mod_name, None)
         fuzz_mod = importlib.import_module("tests.fuzz.webhooks_and_telemetry.fuzz_webhooks")
         fuzz_mod.TestOneInput(b"short")
-        for mode_byte in (0, 1, 2):
+        for mode_byte in (0, 1, 2, 3, 4):
             fuzz_mod.TestOneInput(bytes([mode_byte]) + b"webhook_payload_fuzz_seed_bytes_12345678")
     finally:
         logging.disable(prev_disable)
@@ -467,6 +469,7 @@ def test_new_core_business_logic_fuzz_targets_smoke() -> None:
     _, injected = _ensure_atheris_stub()
     prev_disable = logging.root.manager.disable
     sync_modules = (
+        "tests.fuzz.clients.fuzz_json",
         "tests.fuzz.webhooks_and_telemetry.fuzz_version_and_exports",
         "tests.fuzz.webhooks_and_telemetry.fuzz_telemetry",
         "tests.fuzz.security_and_guardrails.fuzz_transport_security",

@@ -337,7 +337,6 @@ strict = true
 # Adapted from this StackOverflow post:
 # https://stackoverflow.com/questions/55944201/python-type-hinting-how-do-i-enforce-that-project-wide
 python_version = "3.11"
-mypy_path = "type_stubs"
 untyped_calls_exclude = ["requests", "urllib3"]
 namespace_packages = true
 explicit_package_bases = true
@@ -376,9 +375,6 @@ strict_equality = true
 #exclude = '''(?x)(
 #    (^|/)test[^/]*\.py$    # files named "test*.py"
 #  )'''
-exclude = [
-    "mailjet_rest/samples",
-]
 
 # Configuring error messages
 show_error_context = false
@@ -423,11 +419,6 @@ subprocess = [
 [tool.slotscheck]
 strict-imports = false
 require-subclass = false
-exclude-modules = '''
-(
-    ^mailjet_rest\.samples\..*
-)
-'''
 
 [tool.coverage.run]
 source_pkgs = ["mailjet_rest"]

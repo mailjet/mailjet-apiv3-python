@@ -155,16 +155,11 @@ jobs:
             --of JSON \
             --output-reproducible \
             -o "sbom/mailjet-rest-${VERSION}.cdx.json"
-          python -c '
-          import json, os, pathlib
-          ver = os.environ["VERSION"]
-          sbom_path = pathlib.Path(f"sbom/mailjet-rest-{ver}.cdx.json")
-          doc = json.loads(sbom_path.read_text(encoding="utf-8"))
-          comp = doc.setdefault("metadata", {}).setdefault("component", {})
-          comp["version"] = ver
-          comp["purl"] = f"pkg:pypi/mailjet-rest@{ver}"
-          sbom_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-          '
+          python scripts/stamp_sbom.py \
+            --sbom "sbom/mailjet-rest-${VERSION}.cdx.json" \
+            --name mailjet-rest \
+            --version "${VERSION}" \
+            --purl "pkg:pypi/mailjet-rest@${VERSION}"
           rm -rf .sbom-tool-venv .sbom-target-venv
 
       - name: Upload SBOM artifact
@@ -204,7 +199,7 @@ jobs:
           TAG_NAME: ${{ needs.build.outputs.tag_name }}
           IS_RC: ${{ needs.build.outputs.is_rc }}
         run: |
-          release_json="$(gh api "repos/$GH_REPO/releases?per_page=30" --jq ".[] | select(.tag_name == \"$TAG_NAME\")")"
+          release_json="$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" | jq -c --arg tag "$TAG_NAME" 'add | map(select(.tag_name == $tag)) | first // empty')"
           if [[ -z "$release_json" ]]; then
             args=(--repo "$GH_REPO" --draft --title "$TAG_NAME" --generate-notes)
             if [[ "$IS_RC" == "true" ]]; then

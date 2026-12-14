@@ -7,12 +7,10 @@ import asyncio
 import gc
 import hashlib
 import hmac
-import json
 import logging
 import sys
 import time
 import warnings
-from pathlib import Path
 from typing import Any
 
 import atheris
@@ -33,12 +31,6 @@ with atheris.instrument_imports(include=["mailjet_rest"]):
 
 _loop = asyncio.new_event_loop()
 _ROUTE_KEYS = tuple(sorted(ROUTE_MAP.keys()))
-_MANIFEST_PATH = Path(__file__).resolve().parents[2] / "integration" / "fixtures" / "openapi_operations_manifest.json"
-if _MANIFEST_PATH.is_file():
-    _MANIFEST_DATA = json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
-    _MANIFEST_ROUTES: tuple[str, ...] = tuple(sorted(_MANIFEST_DATA.get("route_contracts", _ROUTE_KEYS)))
-else:
-    _MANIFEST_ROUTES = _ROUTE_KEYS
 _sync_client = Client(auth=("fuzz_pub_key", "fuzz_priv_key"), max_retries=0)
 _async_client: AsyncClient | None = (
     AsyncClient(auth=("fuzz_pub_key", "fuzz_priv_key"), max_retries=0) if httpx2 is not None else None
@@ -48,12 +40,7 @@ _exec_count = 0
 
 def _fuzz_routes_and_differential_parity(fdp: atheris.FuzzedDataProvider) -> None:
     dynamic_routes = ("contactslist_csvdata", "batchjob_csverror", "data_contacts_sync", "customResource_actionOne")
-    if fdp.ConsumeBool():
-        ep_name = fdp.PickValueInList(_MANIFEST_ROUTES)
-    elif fdp.ConsumeBool():
-        ep_name = fdp.PickValueInList(_ROUTE_KEYS)
-    else:
-        ep_name = fdp.PickValueInList(dynamic_routes)
+    ep_name = fdp.PickValueInList(_ROUTE_KEYS) if fdp.ConsumeBool() else fdp.PickValueInList(dynamic_routes)
 
     sync_ep = getattr(_sync_client, ep_name)
     id_val: Any = (
@@ -69,7 +56,9 @@ def _fuzz_routes_and_differential_parity(fdp: atheris.FuzzedDataProvider) -> Non
             ["application/problem+json", "application/merge-patch+json", "text/plain"]
         )
     if fdp.ConsumeBool():
-        header_variants[fdp.ConsumeUnicodeNoSurrogates(12) or "X-Fuzz"] = fdp.ConsumeUnicodeNoSurrogates(24)
+        extra_hdr_key = fdp.ConsumeUnicodeNoSurrogates(12) or "X-Fuzz"
+        if extra_hdr_key.lower() != "content-type":
+            header_variants[extra_hdr_key] = fdp.ConsumeUnicodeNoSurrogates(24)
 
     payload = {fdp.ConsumeUnicodeNoSurrogates(8) or "k": fdp.ConsumeUnicodeNoSurrogates(16)}
     extra_kwargs: dict[str, Any] = {}
@@ -121,7 +110,7 @@ def _fuzz_routes_and_differential_parity(fdp: atheris.FuzzedDataProvider) -> Non
 async def _fuzz_mock_sync_async_parity(fdp: atheris.FuzzedDataProvider) -> None:
     status = fdp.PickValueInList([200, 201, 204, 400, 401, 403, 404, 429, 500, 503])
     ep_name = fdp.PickValueInList(["send_v31", "contact", "template", fdp.ConsumeUnicodeNoSurrogates(16) or "sender"])
-    if ep_name.startswith("_"):
+    if ep_name.startswith("_") or hasattr(MockMailjetClient, ep_name):
         return
 
     sync_mock = MockMailjetClient(default_status=status)

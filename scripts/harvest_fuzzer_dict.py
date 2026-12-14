@@ -68,6 +68,15 @@ _WAVE6_PROTOCOL_TOKENS: tuple[bytes, ...] = (
     b"text/csv",
     b"MockMailjetClient",
     b"messagesentstatistics",
+    b"x-mailjet-signature",
+    b"X-Mailjet-Signature",
+    b"x-mailjet-timestamp",
+    b"X-Mailjet-Timestamp",
+    b"GMT",
+    b"18446744073709551616",
+    b"9223372036854775808",
+    b"-9223372036854775809",
+    b"/v4/contacts",
 )
 
 _SECRET_PREFIXES: tuple[str, ...] = (
