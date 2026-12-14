@@ -509,3 +509,13 @@ def test_discover_fuzzer_logs_supports_nested_scope_subdirectories(tmp_path: Pat
 
     discovered = harvester.discover_fuzzer_logs(fuzz_dir=fuzz_dir, logs_dir=logs_dir)
     assert {p.parent.name for p in discovered} == {"fuzz_flat", "fuzz_scoped"}
+
+
+def test_cflite_workflows_share_sarif_category() -> None:
+    """PR and batch ClusterFuzzLite workflows must use the same SARIF category."""
+    workflows_dir = Path(__file__).resolve().parents[3] / ".github" / "workflows"
+    batch_text = (workflows_dir / "cflite_batch.yml").read_text(encoding="utf-8")
+    pr_text = (workflows_dir / "cflite_pr.yml").read_text(encoding="utf-8")
+    expected_category = 'category: "cflite-${{ matrix.sanitizer }}"'
+    assert expected_category in batch_text
+    assert expected_category in pr_text
