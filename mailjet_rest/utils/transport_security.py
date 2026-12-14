@@ -114,6 +114,11 @@ def _resolve_allow_256bit_ecc(*, allow_256bit_ecc: bool | None) -> bool:
     return os.environ.get("MAILJET_TLS_STRICT_PQC") != "1"
 
 
+_INSECURE_TLS_VERSIONS: Final[frozenset[ssl.TLSVersion]] = frozenset(
+    {ssl.TLSVersion.SSLv3, ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1}
+)
+
+
 def validate_ssl_context(ssl_context: ssl.SSLContext) -> ssl.SSLContext:
     """Reject non-SSLContext or insecure custom SSLContext configurations (CWE-295).
 
@@ -122,13 +127,16 @@ def validate_ssl_context(ssl_context: ssl.SSLContext) -> ssl.SSLContext:
 
     Raises:
         TypeError: If *ssl_context* is not an ``ssl.SSLContext``.
-        ValueError: If certificate verification or hostname checking is disabled.
+        ValueError: If certificate verification, hostname checking, or TLS version is insecure.
     """
     if not isinstance(ssl_context, ssl.SSLContext):
         msg = f"ssl_context must be an ssl.SSLContext or None, got {type(ssl_context).__name__}."  # type: ignore[unreachable]
         raise TypeError(msg)
     if ssl_context.verify_mode == ssl.CERT_NONE or not ssl_context.check_hostname:
         msg = "Security Alert (CWE-295): Custom ssl_context must enforce CERT_REQUIRED/CERT_OPTIONAL and check_hostname=True."
+        raise ValueError(msg)
+    if ssl_context.minimum_version in _INSECURE_TLS_VERSIONS or ssl_context.maximum_version in _INSECURE_TLS_VERSIONS:
+        msg = "Security Alert (CWE-326): Custom ssl_context must enforce TLS 1.2 or higher."
         raise ValueError(msg)
     return ssl_context
 
@@ -393,11 +401,13 @@ class SecureHTTPAdapter(HTTPAdapter):
             needs_isolated_ctx = (
                 cert is not None
                 or (isinstance(resolved, str) and resolved != self._ca_bundle)
-                or (resolved is True and self._ca_bundle is not None)
+                or (resolved is True and self._ca_bundle is not None and not self._has_custom_ssl_context)
             )
             if needs_isolated_ctx:
                 target_ca = resolved if isinstance(resolved, str) else None
-                conn.ssl_context = _build_tls_context(target_ca)
+                conn.ssl_context = (
+                    _new_secure_ssl_context(target_ca) if cert is not None else _build_tls_context(target_ca)
+                )
             else:
                 conn.ssl_context = self._ssl_context
             # Clear ca_certs/ca_cert_dir because conn.ssl_context already holds the exact trust store;

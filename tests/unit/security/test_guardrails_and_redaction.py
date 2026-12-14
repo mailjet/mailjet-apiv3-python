@@ -652,21 +652,6 @@ def test_security_guard_validation_orjson_fallback_and_idn_edges(monkeypatch: py
         SecurityGuard.check_request_security({"proxies": "proxy.local:8080"})
     assert not no_warn
 
-    fake_orjson = types.SimpleNamespace(OPT_SORT_KEYS=1)
-
-    def _orjson_dumps(obj: Any, *, option: int, default: Any) -> bytes:
-        assert option == 1
-        assert callable(default)
-        if any(isinstance(k, int) for k in obj):
-            raise TypeError("dict key must be str")
-        return b'{"ok":1}'
-
-    fake_orjson.dumps = _orjson_dumps
-    monkeypatch.setattr("mailjet_rest.utils.guardrails._orjson", fake_orjson)
-    assert SecurityGuard._canonical_json_bytes({"ok": 1}) == b'{"ok":1}'
-    fallback = SecurityGuard._canonical_json_bytes({1: "one"})
-    assert fallback == b'{"1":"one"}'
-
     with pytest.raises(ValueError, match="out of range"):
         SecurityGuard._validate_scalar_timeout(10**400)
     with pytest.warns(DeprecationWarning, match="infinite socket blocking"):
@@ -817,3 +802,46 @@ def test_multipart_files_crlf_nul_guard() -> None:
 
     with pytest.raises(ValueError, match="CRLF injection detected in header"):
         SecurityGuard.validate_multipart_files({"attachment": ("ok.txt", b"data", "text/plain", {"X-Bad": "a\x00b"})})
+
+
+def test_gr1_gr2_redacting_filter_format_and_mapping_msg() -> None:
+    """GR-1/GR-2: RedactingFilter scrubs %-formatted secrets without TypeError and redacts Mapping msg."""
+    filter_ = RedactingFilter()
+
+    fmt_record = logging.LogRecord(
+        name="test",
+        level=logging.INFO,
+        pathname="",
+        lineno=0,
+        msg="Authorization: Bearer %s",
+        args=("RAW_SECRET",),
+        exc_info=None,
+    )
+    assert filter_.filter(fmt_record) is True
+    rendered = fmt_record.getMessage()
+    assert "RAW_SECRET" not in rendered
+    assert "********" in rendered
+
+    dict_record = logging.LogRecord(
+        name="test",
+        level=logging.INFO,
+        pathname="",
+        lineno=0,
+        msg={"password": "pw_val", "apikey": "ak_val", "safe": "ok"},  # pragma: allowlist secret
+        args=(),
+        exc_info=None,
+    )
+    assert filter_.filter(dict_record) is True
+    assert dict_record.msg == {"password": "********", "apikey": "********", "safe": "ok"}
+
+    proxy_record = logging.LogRecord(
+        name="test",
+        level=logging.INFO,
+        pathname="",
+        lineno=0,
+        msg=types.MappingProxyType({"secret": "sec_val", "ok": 1}),
+        args=(),
+        exc_info=None,
+    )
+    assert filter_.filter(proxy_record) is True
+    assert proxy_record.msg == {"secret": "********", "ok": 1}

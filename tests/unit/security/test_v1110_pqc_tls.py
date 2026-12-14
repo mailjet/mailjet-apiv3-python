@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import ssl
+import warnings
+from types import SimpleNamespace
 
 import pytest
 
 from mailjet_rest.utils.transport_security import (
     PREFERRED_TLS_GROUPS_DEFAULT,
     PREFERRED_TLS_GROUPS_STRICT,
+    SecureHTTPAdapter,
+    _cached_ssl_context,
     create_tls_context,
+    validate_ssl_context,
 )
 
 
@@ -75,3 +80,42 @@ def test_configure_pqc_tls_groups_branches() -> None:
 
     ctx_fail_unfiltered = _DummyCtx(None, fail_set=True)
     assert _configure_tls_groups(ctx_fail_unfiltered, allow_256bit_ecc=False) == ()  # type: ignore[arg-type]
+
+
+def test_ts1_ts2_ts3_cert_isolation_custom_ssl_context_and_tls_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TS-1/TS-2/TS-3: Isolate per-call cert SSLContext, preserve custom SSLContext, reject TLS < 1.2."""
+    # TS-3: ssl.create_default_context() is accepted; TLS < 1.2 min/max is rejected
+    default_ctx = ssl.create_default_context()
+    assert validate_ssl_context(default_ctx) is default_ctx
+
+    bad_min = ssl.create_default_context()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        bad_min.minimum_version = ssl.TLSVersion.TLSv1_1
+    with pytest.raises(ValueError, match="TLS 1.2 or higher"):
+        validate_ssl_context(bad_min)
+
+    bad_max = ssl.create_default_context()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        bad_max.maximum_version = ssl.TLSVersion.TLSv1_1
+    with pytest.raises(ValueError, match="TLS 1.2 or higher"):
+        validate_ssl_context(bad_max)
+
+    # TS-1: cert= produces an uncached SSLContext distinct from _cached_ssl_context
+    adapter = SecureHTTPAdapter()
+    cached_ctx = _cached_ssl_context(None, 0, 0)
+    conn = SimpleNamespace(ssl_context=None, ca_certs=None, ca_cert_dir=None)
+    monkeypatch.setattr("requests.adapters.HTTPAdapter.cert_verify", lambda *_args, **_kwargs: None)
+    adapter.cert_verify(conn, "https://api.mailjet.com/v3/REST/contact", True, ("cert.pem", "key.pem"))
+    assert conn.ssl_context is not None
+    assert conn.ssl_context is not cached_ctx
+
+    # TS-2: Custom ssl_context is preserved when verify=True and cert=None
+    custom_ctx = create_tls_context()
+    custom_adapter = SecureHTTPAdapter(ssl_context=custom_ctx)
+    custom_conn = SimpleNamespace(ssl_context=None, ca_certs=None, ca_cert_dir=None)
+    custom_adapter.cert_verify(custom_conn, "https://api.mailjet.com/v3/REST/contact", True, None)
+    assert custom_conn.ssl_context is custom_ctx
