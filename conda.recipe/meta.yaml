@@ -46,12 +46,15 @@ test:
     - mailjet_rest.webhooks
   source_files:
     - .clusterfuzzlite/build.sh
+    - .github/workflows/cflite_batch.yml
+    - .github/workflows/cflite_pr.yml
     - pyproject.toml
     - samples/
     - scripts/
     - tests/__init__.py
     - tests/fuzz/
     - tests/integration/fixtures/openapi_operations_manifest.json
+    - tests/regression/packaging_ci_and_samples/
     - tests/unit/
   requires:
     - httpx2 >=2.7.0
