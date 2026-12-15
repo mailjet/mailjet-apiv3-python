@@ -46,9 +46,15 @@ class _UnseekableStream:
 
 def test_user_agent_prefix_and_crlf_validation() -> None:
     """Custom user_agent prefixes default UA and rejects CRLF/non-str inputs."""
+    assert Config.DEFAULT_USER_AGENT.startswith("mailjet-apiv3-python/v")
+    default_cfg = Config()
+    assert default_cfg.user_agent == Config.DEFAULT_USER_AGENT
+    assert default_cfg.effective_user_agent == Config.DEFAULT_USER_AGENT
+
     cfg = Config(user_agent="  my-service/2.1  ")
     assert cfg.user_agent == "my-service/2.1"
-    assert cfg.effective_user_agent.startswith("my-service/2.1 mailjet-apiv3-python/")
+    assert cfg.effective_user_agent == f"my-service/2.1 {Config.DEFAULT_USER_AGENT}"
+    assert Config(user_agent=cfg.effective_user_agent).effective_user_agent == cfg.effective_user_agent
 
     with Client(auth=("pub", "priv"), user_agent="my-service/2.1") as client:
         assert client.session.headers["User-Agent"] == cfg.effective_user_agent
@@ -61,10 +67,14 @@ def test_user_agent_prefix_and_crlf_validation() -> None:
 
         asyncio.run(_check_async())
 
-    # Blank whitespace normalizes to None
+    # Blank whitespace and runtime None normalize to DEFAULT_USER_AGENT
     blank_cfg = Config(user_agent="   ")
-    assert blank_cfg.user_agent is None
-    assert blank_cfg.effective_user_agent.startswith("mailjet-apiv3-python/")
+    assert blank_cfg.user_agent == Config.DEFAULT_USER_AGENT
+    assert blank_cfg.effective_user_agent == Config.DEFAULT_USER_AGENT
+
+    none_cfg = Config(user_agent=None)  # type: ignore[arg-type]
+    assert none_cfg.user_agent == Config.DEFAULT_USER_AGENT
+    assert none_cfg.effective_user_agent == Config.DEFAULT_USER_AGENT
 
     for bad_ua in ("bad\r\nX-Injected: 1", "bad\nua", "bad\rua"):
         with pytest.raises(ValueError, match="CRLF"):

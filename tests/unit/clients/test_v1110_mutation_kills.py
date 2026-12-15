@@ -43,7 +43,7 @@ def test_config_and_client_default_contracts() -> None:
     cfg = Config()
     assert cfg.version == "v3"
     assert cfg.api_url == "https://api.mailjet.com/"
-    assert cfg.user_agent is None
+    assert cfg.user_agent == Config.DEFAULT_USER_AGENT
     assert cfg.timeout == 60.0
     assert cfg.dry_run is False
     assert cfg.enable_security_audit is False
@@ -56,7 +56,8 @@ def test_config_and_client_default_contracts() -> None:
     assert cfg.trust_env is False
     assert cfg.ssl_context is None
     assert Config.MAX_RETRIES_LIMIT == 20
-    assert cfg.effective_user_agent.startswith("mailjet-apiv3-python/")
+    assert Config.DEFAULT_USER_AGENT.startswith("mailjet-apiv3-python/v")
+    assert cfg.effective_user_agent == Config.DEFAULT_USER_AGENT
 
     assert BaseClient._MUTATING_METHODS == frozenset({"POST", "PUT", "DELETE"})  # ruff: ignore[private-member-access]
     assert BaseClient._MAX_ERROR_DETAIL_CHARS == 1024  # ruff: ignore[private-member-access]
