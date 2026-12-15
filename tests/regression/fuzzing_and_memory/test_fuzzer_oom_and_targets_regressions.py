@@ -637,3 +637,129 @@ def test_fuzz_openapi_routes_duplicate_content_type_and_mock_attr_guards() -> No
             _cleanup_async_fuzz_module(mod, alias)
         if injected:
             sys.modules.pop("atheris", None)
+
+
+def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_validation() -> None:
+    """Regression test for fuzz_evil_server/fuzz_client timeout artifacts, fuzzer Client reuse, and _utf8_len_bounded."""
+    from mailjet_rest.builders import MessageBuilder, _utf8_len_bounded
+
+    _, injected = _ensure_atheris_stub()
+    prev_disable = logging.root.manager.disable
+    loaded_modules: list[tuple[str, Any]] = []
+    try:
+        # a) Replay exact real timeout reproducers
+        evil_mod = _load_fuzz_module("fuzz_evil_server.py", "fuzz_evil_server_timeout_under_test")
+        loaded_modules.append(("fuzz_evil_server_timeout_under_test", evil_mod))
+        evil_mod.TestOneInput(base64.b64decode("e3tjb25maWcuAQAAAAAAAABpdGVtcygpfX0AvQ=="))
+
+        client_mod = _load_fuzz_module("fuzz_client.py", "fuzz_client_timeout_under_test")
+        loaded_modules.append(("fuzz_client_timeout_under_test", client_mod))
+        client_mod.TestOneInput(
+            base64.b64decode(
+                "ewogICJDZXVudCI6IG4iOikiLAogICAg5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OQgtf//dHNVpKSkpKT/////+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr////////6+gYP+gogICJDb3VudCI6IG4iOiAiKGFnZTwzNSkiQXBpUmF0ZUxpbWl0RXJyb3L6+vr6+vr6+v///////1tSRVNUL3SKZW1wbGF0ZXMve2lkfS9jb250ZW50c1WkpKSkpD2kTG9npC4uYXRqb2IhIQEA////////Vf////8lQPr6+tn6+l9fcmVwcl/6+vr6+vr6+i////////9V/////yVA+vr62fr6X19yZXByX/r6+vr6+vr6/9BgTfr6+vr6+vr6fWotUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUcDJsdGEsCiBhdGVFcnJv//8idUBzPdxkIm4K"  # pragma: allowlist secret
+            )
+        )
+
+        # b) AST checks for module-level Client reuse, no Client()/devnull inside TestOneInput/helpers, and no 60000
+        for fname in (
+            "fuzz_evil_server.py",
+            "fuzz_network_chaos.py",
+            "fuzz_state_sequence.py",
+            "fuzz_router.py",
+        ):
+            src = _resolve_fuzz_path(fname).read_text(encoding="utf-8")
+            assert "devnull" not in src, f"{fname} must not open devnull per iteration"
+            tree = ast.parse(src)
+            has_module_client = any(
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and any(
+                    isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "Client"
+                    for call in ast.walk(node)
+                )
+                for node in tree.body
+            )
+            assert has_module_client, f"{fname} must initialize a module-level Client(...)"
+            for fn_node in (node for node in tree.body if isinstance(node, ast.FunctionDef)):
+                inner_client_calls = [
+                    call
+                    for call in ast.walk(fn_node)
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "Client"
+                ]
+                assert not inner_client_calls, f"{fname}:{fn_node.name} must not construct Client(...)"
+
+        fuzz_client_src = _resolve_fuzz_path("fuzz_client.py").read_text(encoding="utf-8")
+        assert "60000" not in fuzz_client_src
+
+        # c) 500 iterations of fuzz_evil_server and fuzz_network_chaos under tracemalloc (< 256 KB growth)
+        chaos_mod = _load_fuzz_module("fuzz_network_chaos.py", "fuzz_network_chaos_timeout_under_test")
+        loaded_modules.append(("fuzz_network_chaos_timeout_under_test", chaos_mod))
+        sample_payload = b"A" * 64
+        for mod_under_test in (evil_mod, chaos_mod):
+            for _ in range(10):
+                mod_under_test.TestOneInput(sample_payload)
+            tracemalloc.start()
+            snap_before = tracemalloc.take_snapshot()
+            for idx in range(500):
+                mod_under_test.TestOneInput(sample_payload + bytes([idx % 256]))
+            snap_after = tracemalloc.take_snapshot()
+            tracemalloc.stop()
+            growth_bytes = sum(
+                stat.size_diff for stat in snap_after.compare_to(snap_before, "lineno") if stat.size_diff > 0
+            )
+            assert growth_bytes < 256 * 1024, (
+                f"Unexpected memory growth in {mod_under_test.__name__}: {growth_bytes} bytes"
+            )
+
+        # d) All 4 branches of _utf8_len_bounded and MessageBuilder._validate_html_and_text_sizes
+        assert (
+            _utf8_len_bounded("a" * (MessageBuilder.MAX_PART_SIZE + 5), MessageBuilder.MAX_PART_SIZE)
+            == MessageBuilder.MAX_PART_SIZE + 5
+        )
+        assert (
+            _utf8_len_bounded("ї" * (MessageBuilder.MAX_PART_SIZE + 10), MessageBuilder.MAX_PART_SIZE)
+            > MessageBuilder.MAX_PART_SIZE
+        )
+
+        with patch.object(MessageBuilder, "GMAIL_CLIP_BYTES", 100), patch.object(MessageBuilder, "MAX_PART_SIZE", 64):
+            # Multi-byte len <= limit with UTF-8 bytes > limit
+            assert _utf8_len_bounded("ї" * 40, 64) == 80
+            b_multibyte = (
+                MessageBuilder().set_sender("a@example.com").add_recipient("b@example.com").set_content(html="ї" * 40)
+            )
+            with pytest.raises(ValueError, match="HTMLPart exceeds 5MB safe limit"):
+                b_multibyte.build()
+
+            # Unpaired surrogate prefix: 10 surrogates + 64 ASCII passes, 10 surrogates + 65 ASCII raises
+            ok_surrogate = "\ud800" * 10 + "a" * 64
+            bad_surrogate = "\ud800" * 10 + "a" * 65
+            assert _utf8_len_bounded(ok_surrogate, 64) == 64
+            assert _utf8_len_bounded(bad_surrogate, 64) == 65
+            msg_ok = (
+                MessageBuilder()
+                .set_sender("a@example.com")
+                .add_recipient("b@example.com")
+                .set_content(text=ok_surrogate)
+                .build()
+            )
+            assert msg_ok.get("TextPart") == ok_surrogate
+            b_bad = (
+                MessageBuilder()
+                .set_sender("a@example.com")
+                .add_recipient("b@example.com")
+                .set_content(text=bad_surrogate)
+            )
+            with pytest.raises(ValueError, match="TextPart exceeds 5MB safe limit"):
+                b_bad.build()
+    finally:
+        if tracemalloc.is_tracing():
+            tracemalloc.stop()
+        logging.disable(prev_disable)
+        for alias, mod in loaded_modules:
+            for attr in ("_client", "_base_client"):
+                client_obj = getattr(mod, attr, None)
+                if client_obj is not None:
+                    with suppress(Exception):
+                        client_obj.close()
+            sys.modules.pop(alias, None)
+        if injected:
+            sys.modules.pop("atheris", None)

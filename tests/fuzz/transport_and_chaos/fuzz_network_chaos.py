@@ -5,11 +5,9 @@ Stresses the Mailjet SDK Client against upstream transport failures,
 socket-level drops, urllib3 protocol errors, and malformed streaming responses.
 """
 
-import contextlib
+import gc
 import json
 import logging
-import os
-import pathlib
 import sys
 from typing import Any
 
@@ -26,15 +24,22 @@ with atheris.instrument_imports(include=["mailjet_rest"]):
 # Disable internal SDK loggers to maximize executions/sec
 logging.disable(logging.CRITICAL)
 
+_client = Client(auth=("mock_api_key", "mock_secret_key"), version="v3", max_retries=0)
+_original_send = _client.session.send
+_exec_count = 0
+
 
 def TestOneInput(data: bytes) -> None:
+    global _exec_count
     if len(data) < 16:
         return
 
-    fdp = atheris.FuzzedDataProvider(data)
-    client = Client(auth=("mock_api_key", "mock_secret_key"), version="v3")
+    _exec_count += 1
+    if _exec_count % 2000 == 0:
+        _client._endpoint_cache.clear()
+        gc.collect()
 
-    original_send = client.session.send
+    fdp = atheris.FuzzedDataProvider(data)
 
     def chaotic_send(request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
         # Determine the type of network chaos to inject
@@ -119,48 +124,42 @@ def TestOneInput(data: bytes) -> None:
         return resp
 
     # Mount the network chaos interceptor
-    client.session.send = chaotic_send  # type: ignore[method-assign]
+    _client.session.send = chaotic_send  # type: ignore[method-assign]
 
-    # Silence stdout/stderr during violent parsing failures
-    with (
-        pathlib.Path(os.devnull).open("w") as devnull,
-        contextlib.redirect_stdout(devnull),
-        contextlib.redirect_stderr(devnull),
+    try:
+        # Trigger API calls across different dynamic endpoints
+        endpoint_name = fdp.PickValueInList(["send", "contact", "template", "campaign"])
+        endpoint = getattr(_client, endpoint_name)
+
+        operation = fdp.ConsumeIntInRange(0, 2)
+        dummy_payload = {"TextPart": fdp.ConsumeUnicodeNoSurrogates(50)}
+
+        if operation == 0:
+            endpoint.create(data=dummy_payload)
+        elif operation == 1:
+            endpoint.get(id=fdp.ConsumeUnicodeNoSurrogates(10))
+        else:
+            endpoint.delete(id=fdp.ConsumeUnicodeNoSurrogates(10))
+
+    except (
+        ApiError,
+        ValidationError,
+        requests.exceptions.RequestException,
+        urllib3.exceptions.HTTPError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
     ):
-        try:
-            # Trigger API calls across different dynamic endpoints
-            endpoint_name = fdp.PickValueInList(["send", "contact", "template", "campaign"])
-            endpoint = getattr(client, endpoint_name)
+        # SUCCESS: The SDK gracefully caught, wrapped, or rejected the network fault.
+        pass
 
-            operation = fdp.ConsumeIntInRange(0, 2)
-            dummy_payload = {"TextPart": fdp.ConsumeUnicodeNoSurrogates(50)}
+    except Exception as e:
+        # UNHANDLED FAULT: Leaked native crashes (KeyError, RecursionError, MemoryError)
+        raise RuntimeError(f"UNHANDLED NETWORK CHAOS CRASH: {type(e).__name__} -> {e}") from e
 
-            if operation == 0:
-                endpoint.create(data=dummy_payload)
-            elif operation == 1:
-                endpoint.get(id=fdp.ConsumeUnicodeNoSurrogates(10))
-            else:
-                endpoint.delete(id=fdp.ConsumeUnicodeNoSurrogates(10))
-
-        except (
-            ApiError,
-            ValidationError,
-            requests.exceptions.RequestException,
-            urllib3.exceptions.HTTPError,
-            json.JSONDecodeError,
-            ValueError,
-            TypeError,
-        ):
-            # SUCCESS: The SDK gracefully caught, wrapped, or rejected the network fault.
-            pass
-
-        except Exception as e:
-            # UNHANDLED FAULT: Leaked native crashes (KeyError, RecursionError, MemoryError)
-            raise RuntimeError(f"UNHANDLED NETWORK CHAOS CRASH: {type(e).__name__} -> {e}") from e
-
-        finally:
-            # Prevent state bleeding across Atheris iterations
-            client.session.send = original_send  # type: ignore[method-assign]
+    finally:
+        # Prevent state bleeding across Atheris iterations
+        _client.session.send = _original_send  # type: ignore[method-assign]
 
 
 def main() -> None:

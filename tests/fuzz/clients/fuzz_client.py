@@ -70,15 +70,19 @@ def TestOneInput(data: bytes) -> None:
                         content_id=fdp.ConsumeUnicodeNoSurrogates(16),
                     )
             elif op == 4:
-                # Gate >5MB stress strings to ~1% of iterations to preserve fuzzing throughput.
-                if fdp.ConsumeIntInRange(0, 99) == 0:
-                    content = fdp.ConsumeUnicodeNoSurrogates(100) * fdp.ConsumeIntInRange(1, 60000)
-                else:
-                    content = fdp.ConsumeUnicodeNoSurrogates(1024)
+                content = fdp.ConsumeUnicodeNoSurrogates(1024)
                 if fdp.ConsumeBool():
                     builder.set_content(html=content)
                 else:
                     builder.set_content(text=content)
+
+        # Gate >5MB stress strings to ~1% of iterations outside the loop to preserve fuzzing throughput.
+        if fdp.ConsumeIntInRange(0, 99) == 0:
+            oversized = (fdp.ConsumeUnicodeNoSurrogates(64) or "A") + ("A" * (MessageBuilder.MAX_PART_SIZE + 1024))
+            if fdp.ConsumeBool():
+                builder.set_content(html=oversized)
+            else:
+                builder.set_content(text=oversized)
 
         builder.build()
     except (ValueError, TypeError, ValidationError, KeyError, OSError):
@@ -122,7 +126,8 @@ def TestOneInput(data: bytes) -> None:
                 max_retries=0,
             )
             auth = (fdp.ConsumeUnicodeNoSurrogates(24), fdp.ConsumeUnicodeNoSurrogates(24))
-            _ = Client(auth=auth, config=cfg)
+            tmp_client = Client(auth=auth, config=cfg)
+            tmp_client.close()
 
         _base_client.config.version = fdp.PickValueInList(["v3", "v3.1", "v1", "v4"])
         _base_client.config.dry_run = fdp.ConsumeBool()
