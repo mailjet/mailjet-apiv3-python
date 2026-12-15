@@ -335,6 +335,14 @@ def test_harvest_fuzzer_dict_octal_to_hex_and_non_destructive_merge(tmp_path: Pa
     assert harvester.main(["--dict-path", str(temp_dict), "--sync-routes", "--dry-run"]) == 0
 
 
+def test_harvest_fuzzer_dict_hex_shields_typo_tokens() -> None:
+    """Known typos-triggering fuzzer tokens are hex-escaped by format_dict_entry."""
+    import scripts.harvest_fuzzer_dict as harvester  # ruff: ignore[import-outside-top-level]
+
+    assert harvester.format_dict_entry(bytes.fromhex("6273653802")) == '"\\x62\\x73\\x65\\x38\\x02"'
+    assert harvester.format_dict_entry(bytes.fromhex("7374617469")) == '"\\x73\\x74\\x61\\x74\\x69"'
+
+
 def test_harvest_fuzzer_dict_github_https_get_security() -> None:
     """Harvester validates GitHub/Blob URLs and strips Authorization before Azure redirect."""
     from unittest.mock import patch  # ruff: ignore[import-outside-top-level]

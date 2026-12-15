@@ -491,3 +491,6 @@ pytest_add_cli_args_test_selection = ["tests/unit", "tests/regression"]
 
 [tool.typos.default.extend-words]
 Treshold = "Treshold"
+
+[tool.typos.files]
+extend-exclude = ["tests/fuzz/fuzzer.dict"]
