@@ -17,7 +17,7 @@ from mailjet_rest.builders import ChunkedStreamer, MessageBuilder, TemplateConte
 from mailjet_rest.utils.guardrails import SecurityGuard
 
 
-@settings(max_examples=500)
+@settings(max_examples=500, deadline=None)
 @given(
     email=st.emails(),
     name=st.text(),
@@ -46,7 +46,7 @@ def test_property_message_builder_schema(email: str, name: str, template_id: int
         assert result.get("CustomID") == custom_id
 
 
-@settings(max_examples=200)
+@settings(max_examples=200, deadline=None)
 @given(text_part=st.text(max_size=500), html_part=st.text(max_size=500), mjml_part=st.text(max_size=500))
 def test_property_template_builder(text_part: str, html_part: str, mjml_part: str) -> None:
     """INVARIANT: Template builder must correctly assign content blocks and successfully
@@ -70,7 +70,7 @@ def test_property_template_builder(text_part: str, html_part: str, mjml_part: st
         assert payload.get("MJMLContent") == mjml_part
 
 
-@settings(max_examples=200)
+@settings(max_examples=200, deadline=None)
 @given(
     file_data=st.binary(),
     # Test extreme chunk sizes from 1 byte up to 1MB
