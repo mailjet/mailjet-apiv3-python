@@ -25,6 +25,7 @@ import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout as RequestsTimeout
 
 from mailjet_rest._httpx_compat import (
+    _httpx2_cache,  # ruff: ignore[unused-import]
     _resolve_httpx2,
     get_httpx2 as _compat_get_httpx2,
     require_httpx2 as _compat_require_httpx2,
@@ -579,10 +580,18 @@ class BaseClient:
             raise
 
     @staticmethod
-    def _assert_redirects_disabled(kwargs: dict[str, Any]) -> None:
-        if kwargs.get("allow_redirects", False) is not False or kwargs.pop("follow_redirects", False) is not False:
+    def _assert_redirects_disabled(kwargs: dict[str, Any], *, consume: bool = False) -> None:
+        allow_redirects = kwargs.pop("allow_redirects", False) if consume else kwargs.get("allow_redirects", False)
+        follow_redirects = kwargs.pop("follow_redirects", False)
+        if allow_redirects is not False or follow_redirects is not False:
             msg = "Redirects are strictly disabled (allow_redirects=True / follow_redirects=True is forbidden)."
             raise ValueError(msg)
+
+    def _resolve_tls_and_redirects(self, kwargs: dict[str, Any], *, consume: bool = False) -> bool | str:
+        verify_val = kwargs.pop("verify", self.config.verify) if consume else kwargs.get("verify", self.config.verify)
+        req_verify = SecurityGuard.resolve_tls_verify(verify_val)
+        self._assert_redirects_disabled(kwargs, consume=consume)
+        return req_verify
 
     def _prepare_api_call(
         self,
@@ -601,8 +610,7 @@ class BaseClient:
         )
         req_headers: RequestHeaders = {} if headers is None else SecurityGuard.sanitize_headers(headers)
 
-        SecurityGuard.resolve_tls_verify(kwargs.get("verify", self.config.verify))
-        self._assert_redirects_disabled(kwargs)
+        self._resolve_tls_and_redirects(kwargs, consume=False)
         req_timeout = self._resolve_call_timeout(timeout)
 
         SecurityGuard.check_request_security(kwargs)
@@ -620,10 +628,7 @@ class BaseClient:
         data: Any,
         kwargs: dict[str, Any],
     ) -> tuple[bool | str, dict[str, Any], bool, Any, Any]:
-        req_verify = SecurityGuard.resolve_tls_verify(kwargs.pop("verify", self.config.verify))
-        if kwargs.pop("allow_redirects", False) is not False or kwargs.pop("follow_redirects", False) is not False:
-            msg = "Redirects are strictly disabled (allow_redirects=True / follow_redirects=True is forbidden)."
-            raise ValueError(msg)
+        req_verify = self._resolve_tls_and_redirects(kwargs, consume=True)
 
         files = kwargs.get("files")
         clean_headers = self._prepare_clean_headers(headers, files=files)
