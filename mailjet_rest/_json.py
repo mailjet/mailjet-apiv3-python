@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import TYPE_CHECKING, Any, Final
+
+from mailjet_rest.utils.version import parse_semver_triplet
 
 
 if TYPE_CHECKING:
@@ -13,7 +14,6 @@ if TYPE_CHECKING:
 
 # Spec §S0 (EARS AC-2): Quarantine unpatched orjson <= 3.13.0 (CERT VU#691395).
 MIN_SAFE_ORJSON_VERSION: Final[tuple[int, int, int]] = (3, 13, 1)
-_VERSION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
 def _is_safe_orjson(mod: Any) -> bool:
@@ -28,10 +28,10 @@ def _is_safe_orjson(mod: Any) -> bool:
     raw_version = getattr(mod, "__version__", None)
     if not isinstance(raw_version, str):
         return False
-    match = _VERSION_PREFIX_RE.match(raw_version)
-    if match is None:
+    try:
+        return parse_semver_triplet(raw_version) >= MIN_SAFE_ORJSON_VERSION
+    except ValueError:
         return False
-    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) >= MIN_SAFE_ORJSON_VERSION
 
 
 _orjson: Any

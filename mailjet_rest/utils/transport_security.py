@@ -327,9 +327,15 @@ def build_httpx2_transport(
 
     Returns:
         httpx2.AsyncHTTPTransport: Configured async HTTP transport instance.
+
+    Raises:
+        ValueError: If ``ssl_context`` is combined with ``cert``.
     """
     ca_bundle = resolved_verify if isinstance(resolved_verify, str) else None
-    if ssl_context is not None and cert is None and ca_bundle is None:
+    if ssl_context is not None and cert is not None:
+        msg = "Cannot combine custom 'ssl_context' with 'cert'; configure client certificates on 'ssl_context'."
+        raise ValueError(msg)
+    if ssl_context is not None and ca_bundle is None:
         ssl_ctx = validate_ssl_context(ssl_context)
     elif cert is not None:
         ssl_ctx = build_ssl_context_with_cert(ca_bundle, cert)

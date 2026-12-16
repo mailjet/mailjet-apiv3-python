@@ -14,9 +14,14 @@ Functions:
 from __future__ import annotations
 
 import re
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final
 
 from mailjet_rest._version import __version__ as package_version
+
+
+if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable
 
 
 _LEADING_DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"^(\d+)")
@@ -85,3 +90,22 @@ def get_version(version: tuple[int, ...] | None = None) -> str:
         msg = "The tuple 'version' must contain 3 items"
         raise ValueError(msg)
     return f"{version[0]}.{version[1]}.{version[2]}"
+
+
+def resolve_lazy_attr(
+    namespace: dict[str, Any],
+    lock: threading.RLock,
+    name: str,
+    loader: Callable[[], Any],
+) -> Any:
+    """Resolve and cache a lazy module attribute without holding *lock* during imports.
+
+    Returns:
+        Any: The resolved and cached attribute value.
+    """
+    with lock:
+        if name in namespace:
+            return namespace[name]
+    value = loader()
+    with lock:
+        return namespace.setdefault(name, value)
