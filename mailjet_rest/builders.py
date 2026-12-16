@@ -9,16 +9,9 @@ import json
 import os
 import re
 import stat
-import sys
 import warnings
-from typing import TYPE_CHECKING, Any, ClassVar, Final
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Self
 from urllib.parse import urlsplit
-
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
 
 from mailjet_rest.utils.guardrails import SecurityGuard
 

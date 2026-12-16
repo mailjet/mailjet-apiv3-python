@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
+import importlib
 import logging
 import math
 import re
 import sys
+import threading
 import traceback
 import unicodedata
 import warnings
@@ -42,6 +43,7 @@ from mailjet_rest.utils.transport_security import (
     resolve_tls_verify,
     validate_ssl_context,
 )
+from mailjet_rest.utils.version import resolve_lazy_attr
 
 
 if TYPE_CHECKING:
@@ -58,9 +60,7 @@ if TYPE_CHECKING:
     )
 
 
-_default_orjson: Any = _mj_json._orjson  # ruff: ignore[private-member-access]
-_json_dumps = _mj_json.dumps
-_orjson: Any = _default_orjson
+_orjson: Any = _mj_json._orjson  # ruff: ignore[private-member-access]
 
 
 if sys.version_info >= (3, 12):
@@ -639,8 +639,8 @@ class SecurityGuard(metaclass=_LazyGuardMeta):
     @staticmethod
     def _canonical_json_bytes(safe_payload: Any) -> bytes:
         if _orjson is None and _mj_json._orjson is None:  # ruff: ignore[private-member-access]
-            return json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-        return _json_dumps(safe_payload, sort_keys=True, default=str).encode("utf-8")
+            return _mj_json.dumps(safe_payload, sort_keys=True, default=str).encode("utf-8")
+        return _mj_json.dumps(safe_payload, sort_keys=True, default=str).encode("utf-8")
 
     @staticmethod
     def create_tls_context(
@@ -945,31 +945,37 @@ class SecurityGuard(metaclass=_LazyGuardMeta):
         raise TypeError(msg)
 
 
+_LEGACY_EXPORTS: Final[dict[str, tuple[str, str]]] = {
+    "ValidationError": ("mailjet_rest.errors", "ValidationError"),
+    "HTTPAdapter": ("requests.adapters", "HTTPAdapter"),
+    "AuthBase": ("requests.auth", "AuthBase"),
+    "HTMLParser": ("html.parser", "HTMLParser"),
+}
+_LAZY_LOCK: Final = threading.RLock()
+
+
 def __getattr__(name: str) -> Any:
     """Resolve legacy v1.9.1 module-level symbols extracted from guardrails lazily.
 
     Returns:
         Any: Resolved legacy class or exception symbol.
+
+    Raises:
+        AttributeError: If ``name`` is not a known legacy export.
     """
-    if name == "ValidationError":
-        from mailjet_rest.errors import ValidationError  # ruff: ignore[import-outside-top-level]
-
-        globals()[name] = ValidationError
-        return ValidationError
-    if name == "HTTPAdapter":
-        from requests.adapters import HTTPAdapter  # ruff: ignore[import-outside-top-level]
-
-        globals()[name] = HTTPAdapter
-        return HTTPAdapter
-    if name == "AuthBase":
-        from requests.auth import AuthBase  # ruff: ignore[import-outside-top-level]
-
-        globals()[name] = AuthBase
-        return AuthBase
-    if name == "HTMLParser":
-        from html.parser import HTMLParser  # ruff: ignore[import-outside-top-level]
-
-        globals()[name] = HTMLParser
-        return HTMLParser
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)
+    target = _LEGACY_EXPORTS.get(name)
+    if target is None:
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+    module_name, attr_name = target
+    return resolve_lazy_attr(
+        globals(),
+        _LAZY_LOCK,
+        name,
+        lambda: getattr(
+            importlib.import_module(  # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import
+                module_name
+            ),
+            attr_name,
+        ),
+    )

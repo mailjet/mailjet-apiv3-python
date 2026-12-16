@@ -14,12 +14,13 @@ Modules:
 from __future__ import annotations
 
 import importlib
-from typing import TYPE_CHECKING, Any
+import threading
+from typing import TYPE_CHECKING, Any, Final
+
+from mailjet_rest.utils import version as _version
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from mailjet_rest.utils import (
         filesystem_security as filesystem_security,
         guardrails as guardrails,
@@ -31,16 +32,19 @@ if TYPE_CHECKING:
         version as version,
     )
 
-_UTIL_SUBMODULE_LOADERS: dict[str, Callable[[], Any]] = {
-    "filesystem_security": lambda: importlib.import_module("mailjet_rest.utils.filesystem_security"),
-    "guardrails": lambda: importlib.import_module("mailjet_rest.utils.guardrails"),
-    "html_guard": lambda: importlib.import_module("mailjet_rest.utils.html_guard"),
-    "retry": lambda: importlib.import_module("mailjet_rest.utils.retry"),
-    "routing": lambda: importlib.import_module("mailjet_rest.utils.routing"),
-    "telemetry": lambda: importlib.import_module("mailjet_rest.utils.telemetry"),
-    "transport_security": lambda: importlib.import_module("mailjet_rest.utils.transport_security"),
-    "version": lambda: importlib.import_module("mailjet_rest.utils.version"),
-}
+_UTIL_SUBMODULES: Final[frozenset[str]] = frozenset(
+    {
+        "filesystem_security",
+        "guardrails",
+        "html_guard",
+        "retry",
+        "routing",
+        "telemetry",
+        "transport_security",
+        "version",
+    }
+)
+_LAZY_LOCK: Final = threading.RLock()
 
 
 def __getattr__(name: str) -> Any:
@@ -48,11 +52,18 @@ def __getattr__(name: str) -> Any:
 
     Returns:
         Any: Imported ``mailjet_rest.utils.<name>`` submodule.
+
+    Raises:
+        AttributeError: If ``name`` is not a known utility submodule.
     """
-    loader = _UTIL_SUBMODULE_LOADERS.get(name)
-    if loader is None:
+    if name not in _UTIL_SUBMODULES:
         msg = f"module {__name__!r} has no attribute {name!r}"
         raise AttributeError(msg)
-    submod = loader()
-    globals()[name] = submod
-    return submod
+    return _version.resolve_lazy_attr(
+        globals(),
+        _LAZY_LOCK,
+        name,
+        lambda: importlib.import_module(  # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import
+            f"mailjet_rest.utils.{name}"
+        ),
+    )
