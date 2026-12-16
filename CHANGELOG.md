@@ -9,7 +9,7 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
-## [1.11.0] - 2026-12-14
+## [1.11.0] - 2026-12-16
 
 ### Added
 
@@ -30,7 +30,7 @@ ______________________________________________________________________
 ### Fixed
 
 - **ClusterFuzzLite SARIF Category Alignment (CI Job 151982932309):** Aligned ClusterFuzzLite batch and PR SARIF upload categories (`cflite-${{ matrix.sanitizer }}`) to resolve GitHub Code Scanning configuration mismatch warnings.
-- **Fuzzer Dictionary Enrichment:** Harvested 324 candidate tokens from 180-day ClusterFuzzLite CI logs into `tests/fuzz/fuzzer.dict` (`3,826` -> `3,923` entries).
+- **Fuzzer Dictionary Enrichment:** Harvested candidate tokens from 180-day ClusterFuzzLite CI logs into `tests/fuzz/fuzzer.dict` (`3,826` -> `3,945` entries).
 
 ### Security
 
@@ -47,6 +47,8 @@ ______________________________________________________________________
 
 ### Pull Requests Merged
 
+- PR #205: build(deps): bump oss-fuzz-base/base-builder-python in /.clusterfuzzlite
+- PR #204: build(deps): bump the codeql-action group with 3 updates
 - PR #203: Release 1.11.0.
 - PR #202: docs(text): add Diataxis reference tables and polish v1.11.0 documentation prose (11/11).
 - PR #201: ci(hardening): fix draft release lookup, extract stamp_sbom.py, harden scripts, and add \_json/webhook fuzzers (10/11).
