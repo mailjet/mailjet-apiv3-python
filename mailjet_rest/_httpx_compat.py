@@ -5,10 +5,16 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import sys
-from typing import Any, Final
+import threading
+from typing import TYPE_CHECKING, Any, Final
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 _httpx2_cache: list[Any] = []
+_httpx2_lock = threading.RLock()
 
 
 def _probe_httpx2() -> bool:
@@ -25,19 +31,34 @@ HAS_HTTPX2: Final[bool] = _probe_httpx2()
 __all__ = ["HAS_HTTPX2", "get_httpx2", "require_httpx2"]
 
 
+def _resolve_httpx2(import_fn: Callable[[str], Any] | None = None) -> tuple[Any, ImportError | None]:
+    """Resolve and cache ``httpx2`` without holding ``_httpx2_lock`` across import.
+
+    Returns:
+        tuple[Any, ImportError | None]: Cached or imported module paired with any ``ImportError``.
+    """
+    with _httpx2_lock:
+        if _httpx2_cache:
+            return _httpx2_cache[0], None
+    loader = import_fn if import_fn is not None else importlib.import_module
+    try:
+        mod = loader("httpx2")
+    except ImportError as exc:
+        return None, exc
+    with _httpx2_lock:
+        if not _httpx2_cache:
+            _httpx2_cache.append(mod)
+        return _httpx2_cache[0], None
+
+
 def get_httpx2() -> Any:
     """Lazily import and cache ``httpx2`` when installed, returning ``None`` otherwise.
 
     Returns:
         Any: Imported ``httpx2`` module or ``None`` if unavailable.
     """
-    if not _httpx2_cache:
-        try:
-            mod = importlib.import_module("httpx2")
-        except ImportError:
-            return None
-        _httpx2_cache.append(mod)
-    return _httpx2_cache[0]
+    mod, _exc = _resolve_httpx2()
+    return mod
 
 
 def require_httpx2() -> Any:
@@ -49,16 +70,12 @@ def require_httpx2() -> Any:
     Raises:
         ImportError: If ``httpx2`` is not installed or fails to import.
     """
-    if _httpx2_cache:
-        return _httpx2_cache[0]
-    try:
-        mod = importlib.import_module("httpx2")
-    except ImportError as exc:
+    mod, exc = _resolve_httpx2()
+    if exc is not None:
         msg = "AsyncClient requires 'httpx2>=2.7.0'. Install with: pip install 'mailjet-rest[async]'"
         if HAS_HTTPX2:
             raise ImportError(msg) from exc
         raise ImportError(msg) from None
-    _httpx2_cache.append(mod)
     return mod
 
 
