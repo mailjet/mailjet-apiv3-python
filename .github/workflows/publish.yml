@@ -88,6 +88,9 @@ jobs:
             python -m build
           fi
 
+      - name: Verify SemVer 1.x surface compatibility
+        run: python scripts/check_semver_surface.py --check
+
       - name: Verify package (check dist)
         run: |
           ls -alh dist
