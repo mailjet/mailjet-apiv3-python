@@ -668,22 +668,22 @@ def test_async_client_closed_placeholder_reentry_and_proxy_transport(
                 stale_mock_sess.aclose.assert_awaited_once()
                 assert entered is aclient
 
-            with pytest.raises(ValueError, match="stream=True is not supported"):
-                await entered.api_call("GET", "https://api.mailjet.com/v3/REST/contact", stream=True)
+                with pytest.raises(ValueError, match="stream=True is not supported"):
+                    await entered.api_call("GET", "https://api.mailjet.com/v3/REST/contact", stream=True)
 
-            # Isolated request branch when per-call proxies are supplied (mocked transport, zero network I/O)
-            with patch.object(httpx2_mod, "AsyncHTTPTransport", return_value=mock_tp) as mock_http_tp:
-                iso_resp = await entered._execute_request(
-                    "GET",
-                    "https://api.mailjet.com/v3/REST/contact",
-                    {},
-                    None,
-                    None,
-                    5,
-                    proxies={"https": "https://localhost:8443"},
-                )
-            assert iso_resp.status_code == 200
-            assert mock_http_tp.call_args.kwargs["proxy"] == "https://localhost:8443"
+                # Isolated request branch when per-call proxies are supplied (mocked transport, zero network I/O)
+                with patch.object(httpx2_mod, "AsyncHTTPTransport", return_value=mock_tp) as mock_http_tp:
+                    iso_resp = await entered._execute_request(
+                        "GET",
+                        "https://api.mailjet.com/v3/REST/contact",
+                        {},
+                        None,
+                        None,
+                        5,
+                        proxies={"https": "https://localhost:8443"},
+                    )
+                assert iso_resp.status_code == 200
+                assert mock_http_tp.call_args.kwargs["proxy"] == "https://localhost:8443"
 
         asyncio.run(_check_async_edges())
 
