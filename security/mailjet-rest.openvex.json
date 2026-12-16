@@ -1,0 +1,36 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/mailjet/mailjet-apiv3-python/security/openvex/2026-w52-v1.12.0",
+  "author": "mailjet-apiv3-python maintainers",
+  "role": "Document Creator",
+  "timestamp": "2026-12-16T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CERT-VU-691395",
+        "aliases": [
+          "PYSEC-2026-4403",
+          "PYSEC-2026-4404",
+          "PYSEC-2026-4405",
+          "PYSEC-2026-4406"
+        ],
+        "description": "Unpatched orjson <= 3.13.0 memory/parsing vulnerabilities (CERT VU#691395)."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/mailjet-rest",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/orjson"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "mailjet_rest/_json.py enforces MIN_SAFE_ORJSON_VERSION = (3, 13, 1) fail-closed import quarantine and falls back to stdlib json whenever orjson <= 3.13.0 is present, while pyproject.toml locks optional-dependencies.speedups = [] while PyPI orjson remains at 3.13.0.",
+      "timestamp": "2026-12-16T00:00:00Z"
+    }
+  ]
+}
