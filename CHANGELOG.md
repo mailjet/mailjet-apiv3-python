@@ -9,6 +9,22 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
+### Added
+
+- **1.x SemVer Surface Gate (`scripts/check_semver_surface.py`):** Added an automated 1.x SemVer compatibility gate (`--check`, `--json`) validating public exports, call signatures, `__slots__` (including `Endpoint.__call__`, `Endpoint.stream`, and `WebhookVerificationError`), exception MRO, `.pyi` stubs, and `ROUTE_MAP` parity.
+- **OpenVEX v0.2.0 Advisory & SBOM Validation (`security/mailjet-rest.openvex.json`, `scripts/stamp_sbom.py`):** Folded OpenVEX v0.2.0 exploitability attestation into `scripts/stamp_sbom.py` via `--vex <path>` (cross-checking CycloneDX 1.5 release SBOMs) and standalone `--check-vex <path>` (validating `pyproject.toml` `speedups = []` and `mailjet_rest._json.MIN_SAFE_ORJSON_VERSION >= (3, 13, 1)` quarantine parity, strict PEP 440 pre-release rejection, and rejecting `affected`/`under_investigation` statuses).
+- **Expanded Free-Threaded `3.14t` CI Coverage:** Expanded free-threaded CPython `3.14t` CI coverage across `[async,tests]`, `slotscheck`, and contract test gates.
+
+### Fixed
+
+- **Free-Threaded CPython `3.14t` Lock-Outside-Import & PEP 562 Synchronization:** Hardened `mailjet_rest._httpx_compat` (`_resolve_httpx2()` executing `importlib.import_module("httpx2")` outside `_httpx2_lock` with atomic CAS append under `RLock`) and synchronized PEP 562 lazy module attribute binding (import outside lock, bind under `RLock`) across `mailjet_rest.__init__`, `mailjet_rest.client`, `mailjet_rest.endpoint`, `mailjet_rest.utils.__init__`, `mailjet_rest.utils.guardrails`, and `mailjet_rest.utils.html_guard`.
+- **`AsyncClient` Close Guard & Fail-Closed `ssl_context` Conflict Check:** Added a `self._closed` `RuntimeError` guard at `AsyncClient._execute_request` entry (matching `Client._execute_request` and preventing `isolated=True` requests after `await client.aclose()`), and updated `build_httpx2_transport` in `mailjet_rest.utils.transport_security` to raise `ValueError` when `ssl_context` is combined with `cert` or `ca_bundle`.
+
+### Security
+
+- **Hardened `manage.sh` Audit Venv Cleanup (`CWE-59`):** Guarded `audit_venv` removal in `manage.sh` with `[ -n "${audit_venv:-}" ] && rm -rf -- "${audit_venv:?}"`.
+- **Ongoing `orjson <= 3.13.0` Quarantine Watch (`CERT VU#691395` / `PYSEC-2026-4403..4406`):** Confirmed `orjson` PyPI latest remains `3.13.0` as of `2026-12-16`; `MIN_SAFE_ORJSON_VERSION = (3, 13, 1)` runtime quarantine in `mailjet_rest._json` and `speedups = []` remain enforced, attested via `security/mailjet-rest.openvex.json` and validated by `scripts/stamp_sbom.py --check-vex` / `--vex`.
+
 ## [1.11.0] - 2026-12-16
 
 ### Added

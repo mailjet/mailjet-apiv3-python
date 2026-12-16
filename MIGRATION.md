@@ -1,5 +1,11 @@
 # Migration Guide
 
+## `v1.11.0 -> v1.11.1` (Unreleased)
+
+- **Zero Breaking Changes (`scripts/check_semver_surface.py --check`):** `v1.11.1` maintains 100% 1.x backward compatibility across public exports, call signatures, `__slots__` (including `Endpoint.__call__`, `Endpoint.stream`, and `WebhookVerificationError`), exception MRO, `.pyi` stubs, and `ROUTE_MAP`, enforced automatically by `scripts/check_semver_surface.py --check`.
+- **Free-Threaded CPython `3.14t` Synchronization & `AsyncClient` Close Guard:** `mailjet_rest._httpx_compat` (`_httpx2_cache` lock-outside-import + atomic CAS) and PEP 562 lazy module attribute binding across `mailjet_rest/__init__.py`, `client.py`, `endpoint.py`, `utils/__init__.py`, `utils/guardrails.py`, and `utils/html_guard.py` are synchronized for free-threaded CPython `3.14t`, with expanded `3.14t` `[async,tests]`, `slotscheck`, and contract CI coverage. `AsyncClient._execute_request` now enforces `self._closed` at entry (raising `RuntimeError` on `isolated=True` requests after `await client.aclose()`), and `build_httpx2_transport` fails closed (`ValueError`) if `ssl_context` is combined with `cert` or `ca_bundle`.
+- **Unchanged `orjson` Quarantine Status (`CERT VU#691395`) & OpenVEX Attestation:** As of `2026-12-16`, upstream `orjson` latest on PyPI remains `3.13.0`. `mailjet-rest[speedups]` stays empty and `mailjet_rest._json` continues quarantining `orjson < 3.13.1` to stdlib `json` until upstream `orjson >= 3.13.1` is published, attested in `security/mailjet-rest.openvex.json` and validated via `scripts/stamp_sbom.py --check-vex` / `--vex`.
+
 ## Upgrading from `v1.10.x` to `v1.11.0`
 
 `v1.11.0` has **no breaking runtime API changes** compared to `v1.10.x` (the sole compatibility floor change is dropping EOL Python `< 3.11` via `requires-python = ">=3.11"`). All synchronous `Client` callers, `AsyncClient` callers, builders, `warn_unclosed=False` default, `mailjet-apiv3-python/<version>` `User-Agent`, and `mailjet_rest.utils.guardrails` / `mailjet_rest.webhooks` imports remain 100% backward-compatible.
