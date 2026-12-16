@@ -335,6 +335,14 @@ def test_harvest_fuzzer_dict_octal_to_hex_and_non_destructive_merge(tmp_path: Pa
     assert harvester.main(["--dict-path", str(temp_dict), "--sync-routes", "--dry-run"]) == 0
 
 
+def test_harvest_fuzzer_dict_hex_shields_typo_tokens() -> None:
+    """Known typos-triggering fuzzer tokens are hex-escaped by format_dict_entry."""
+    import scripts.harvest_fuzzer_dict as harvester  # ruff: ignore[import-outside-top-level]
+
+    assert harvester.format_dict_entry(bytes.fromhex("6273653802")) == '"\\x62\\x73\\x65\\x38\\x02"'
+    assert harvester.format_dict_entry(bytes.fromhex("7374617469")) == '"\\x73\\x74\\x61\\x74\\x69"'
+
+
 def test_harvest_fuzzer_dict_github_https_get_security() -> None:
     """Harvester validates GitHub/Blob URLs and strips Authorization before Azure redirect."""
     from unittest.mock import patch  # ruff: ignore[import-outside-top-level]
@@ -509,3 +517,13 @@ def test_discover_fuzzer_logs_supports_nested_scope_subdirectories(tmp_path: Pat
 
     discovered = harvester.discover_fuzzer_logs(fuzz_dir=fuzz_dir, logs_dir=logs_dir)
     assert {p.parent.name for p in discovered} == {"fuzz_flat", "fuzz_scoped"}
+
+
+def test_cflite_workflows_share_sarif_category() -> None:
+    """PR and batch ClusterFuzzLite workflows must use the same SARIF category."""
+    workflows_dir = Path(__file__).resolve().parents[3] / ".github" / "workflows"
+    batch_text = (workflows_dir / "cflite_batch.yml").read_text(encoding="utf-8")
+    pr_text = (workflows_dir / "cflite_pr.yml").read_text(encoding="utf-8")
+    expected_category = 'category: "cflite-${{ matrix.sanitizer }}"'
+    assert expected_category in batch_text
+    assert expected_category in pr_text

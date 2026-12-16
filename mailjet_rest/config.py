@@ -20,7 +20,7 @@ class Config:
         ALLOWED_ROOT_DOMAIN (ClassVar[str]): The permitted root domain to prevent SSRF.
         version (str): The API version to use (e.g., 'v3', 'v3.1', 'v1').
         api_url (str): The base URL for the Mailjet API.
-        user_agent (str | None): Optional custom User-Agent prefix.
+        user_agent (str): Custom User-Agent prefix or full default SDK User-Agent string.
         timeout (TimeoutType): Request timeout in seconds.
         dry_run (bool): Intercept mutating calls without performing network requests.
         enable_security_audit (bool): Enable runtime PEP 578 security audit event emission.
@@ -36,11 +36,11 @@ class Config:
 
     ALLOWED_ROOT_DOMAIN: ClassVar[str] = "mailjet.com"
     MAX_RETRIES_LIMIT: ClassVar[int] = 20
-    DEFAULT_USER_AGENT: ClassVar[str] = f"mailjet-apiv3-python/{__version__}"
+    DEFAULT_USER_AGENT: ClassVar[str] = f"mailjet-apiv3-python/v{__version__}"
 
     version: ApiVersion = "v3"
     api_url: str = "https://api.mailjet.com/"
-    user_agent: str | None = None
+    user_agent: str = DEFAULT_USER_AGENT
     timeout: TimeoutType = _DEFAULT_TIMEOUT
     dry_run: bool = False
     enable_security_audit: bool = False
@@ -97,20 +97,23 @@ class Config:
         self._validate_bool_flag("warn_unclosed", self.warn_unclosed)
         self._validate_bool_flag("trust_env", self.trust_env)
 
-        # 6. Validate optional user_agent against CRLF / header injection
-        if self.user_agent is not None:
-            if not isinstance(self.user_agent, str):
-                msg = f"user_agent must be a str or None, got {type(self.user_agent).__name__}."  # type: ignore[unreachable]
-                raise TypeError(msg)
-            if "\r" in self.user_agent or "\n" in self.user_agent:
+        # 6. Validate user_agent against CRLF / header injection; normalize None/blank to DEFAULT_USER_AGENT
+        raw_ua: object = self.user_agent
+        if raw_ua is None:
+            self.user_agent = self.DEFAULT_USER_AGENT
+        elif not isinstance(raw_ua, str):
+            msg = f"user_agent must be a str or None, got {type(raw_ua).__name__}."
+            raise TypeError(msg)
+        else:
+            if "\r" in raw_ua or "\n" in raw_ua:
                 msg = "Security Violation: CRLF injection detected in 'user_agent'."
                 raise ValueError(msg)
-            stripped_ua = self.user_agent.strip()
+            stripped_ua = raw_ua.strip()
             if stripped_ua:
                 SecurityGuard.sanitize_headers({"User-Agent": stripped_ua})
                 self.user_agent = stripped_ua
             else:
-                self.user_agent = None
+                self.user_agent = self.DEFAULT_USER_AGENT
 
         # 7. Validate optional custom SSLContext
         if self.ssl_context is not None:
@@ -118,12 +121,18 @@ class Config:
 
     @property
     def effective_user_agent(self) -> str:
-        """Full User-Agent header value, prefixing any custom ``user_agent``.
+        """Full User-Agent header value, idempotently prefixing any custom ``user_agent``.
 
         Returns:
             str: Effective User-Agent header string.
         """
-        return f"{self.user_agent} {self.DEFAULT_USER_AGENT}" if self.user_agent else self.DEFAULT_USER_AGENT
+        if (
+            not self.user_agent
+            or self.user_agent == self.DEFAULT_USER_AGENT
+            or self.user_agent.endswith(f" {self.DEFAULT_USER_AGENT}")
+        ):
+            return self.user_agent or self.DEFAULT_USER_AGENT
+        return f"{self.user_agent} {self.DEFAULT_USER_AGENT}"
 
     def __repr__(self) -> str:
         """Return a redacted representation safe for logs and tracebacks.

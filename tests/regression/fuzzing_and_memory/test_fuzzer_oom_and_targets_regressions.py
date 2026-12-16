@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import base64
 from contextlib import nullcontext, suppress
+import gc
 import importlib.util
 import io
 import json
@@ -637,3 +638,264 @@ def test_fuzz_openapi_routes_duplicate_content_type_and_mock_attr_guards() -> No
             _cleanup_async_fuzz_module(mod, alias)
         if injected:
             sys.modules.pop("atheris", None)
+
+
+def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_validation() -> None:
+    """Regression test for fuzz_evil_server/fuzz_client timeout artifacts, fuzzer Client reuse, and _utf8_len_bounded."""
+    from mailjet_rest.builders import MessageBuilder, _utf8_len_bounded
+
+    prev_atheris = sys.modules.pop("atheris", None)
+    _, injected = _ensure_atheris_stub()
+    prev_disable = logging.root.manager.disable
+    loaded_modules: list[tuple[str, Any]] = []
+    try:
+        # a) Replay exact real timeout reproducers
+        evil_mod = _load_fuzz_module("fuzz_evil_server.py", "fuzz_evil_server_timeout_under_test")
+        loaded_modules.append(("fuzz_evil_server_timeout_under_test", evil_mod))
+        evil_mod.TestOneInput(base64.b64decode("e3tjb25maWcuAQAAAAAAAABpdGVtcygpfX0AvQ=="))
+
+        client_mod = _load_fuzz_module("fuzz_client.py", "fuzz_client_timeout_under_test")
+        loaded_modules.append(("fuzz_client_timeout_under_test", client_mod))
+        client_mod.TestOneInput(
+            base64.b64decode(
+                "ewogICJDZXVudCI6IG4iOikiLAogICAg5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OQgtf//dHNVpKSkpKT/////+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr////////6+gYP+gogICJDb3VudCI6IG4iOiAiKGFnZTwzNSkiQXBpUmF0ZUxpbWl0RXJyb3L6+vr6+vr6+v///////1tSRVNUL3SKZW1wbGF0ZXMve2lkfS9jb250ZW50c1WkpKSkpD2kTG9npC4uYXRqb2IhIQEA////////Vf////8lQPr6+tn6+l9fcmVwcl/6+vr6+vr6+i////////9V/////yVA+vr62fr6X19yZXByX/r6+vr6+vr6/9BgTfr6+vr6+vr6fWotUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUcDJsdGEsCiBhdGVFcnJv//8idUBzPdxkIm4K"  # pragma: allowlist secret
+            )
+        )
+
+        # b) AST checks for module-level Client reuse, no Client()/devnull inside TestOneInput/helpers, and no 60000
+        for fname in (
+            "fuzz_evil_server.py",
+            "fuzz_network_chaos.py",
+            "fuzz_state_sequence.py",
+            "fuzz_router.py",
+        ):
+            src = _resolve_fuzz_path(fname).read_text(encoding="utf-8")
+            assert "devnull" not in src, f"{fname} must not open devnull per iteration"
+            tree = ast.parse(src)
+            has_module_client = any(
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and any(
+                    isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "Client"
+                    for call in ast.walk(node)
+                )
+                for node in tree.body
+            )
+            assert has_module_client, f"{fname} must initialize a module-level Client(...)"
+            for fn_node in (node for node in tree.body if isinstance(node, ast.FunctionDef)):
+                inner_client_calls = [
+                    call
+                    for call in ast.walk(fn_node)
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "Client"
+                ]
+                assert not inner_client_calls, f"{fname}:{fn_node.name} must not construct Client(...)"
+
+        fuzz_client_src = _resolve_fuzz_path("fuzz_client.py").read_text(encoding="utf-8")
+        assert "60000" not in fuzz_client_src
+
+        for panic_fname in ("fuzz_evil_server.py", "fuzz_network_chaos.py", "fuzz_async_evil_server.py"):
+            panic_src = _resolve_fuzz_path(panic_fname).read_text(encoding="utf-8")
+            assert "urllib3_exceptions" not in panic_src and "requests_exceptions" not in panic_src
+            panic_tree = ast.parse(panic_src)
+            for panic_fn_node in (
+                node for node in panic_tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ):
+                local_exc_lists = [
+                    assign
+                    for assign in ast.walk(panic_fn_node)
+                    if isinstance(assign, ast.Assign)
+                    and isinstance(assign.value, ast.List)
+                    and any(isinstance(t, ast.Name) and t.id == "exceptions" for t in assign.targets)
+                ]
+                assert not local_exc_lists, f"{panic_fname}:{panic_fn_node.name} must not build a local exceptions list"
+
+        # c) 500 iterations of fuzz_evil_server and fuzz_network_chaos under tracemalloc (< 256 KB net growth)
+        # Force requests to use charset_normalizer when available so local runs match clean CI runners without chardet.
+        import importlib
+        from contextlib import ExitStack
+
+        import requests.compat
+        import requests.models
+
+        chaos_mod = _load_fuzz_module("fuzz_network_chaos.py", "fuzz_network_chaos_timeout_under_test")
+        loaded_modules.append(("fuzz_network_chaos_timeout_under_test", chaos_mod))
+        sample_payload = b"A" * 64
+
+        def _iter_payload(i: int) -> bytes:
+            return bytes([i % 256, (i * 7) % 256, (i * 13) % 256]) + sample_payload + bytes([i % 256])
+
+        with ExitStack() as chardet_stack:
+            with suppress(ImportError):
+                cn_mod = importlib.import_module("charset_normalizer")
+                chardet_stack.enter_context(patch.object(requests.compat, "chardet", cn_mod))
+                chardet_stack.enter_context(patch.object(requests.models, "chardet", cn_mod))
+
+            for mod_under_test in (evil_mod, chaos_mod):
+                for warm_idx in range(16):
+                    mod_under_test.TestOneInput(_iter_payload(warm_idx))
+                gc.collect()
+                tracemalloc.start()
+                try:
+                    snap_before = tracemalloc.take_snapshot()
+                    for idx in range(500):
+                        mod_under_test.TestOneInput(_iter_payload(idx))
+                    gc.collect()
+                    snap_after = tracemalloc.take_snapshot()
+                finally:
+                    tracemalloc.stop()
+                stats = snap_after.compare_to(snap_before, "lineno")
+                growth_bytes = sum(stat.size_diff for stat in stats)
+                assert growth_bytes < 256 * 1024, (
+                    f"Unexpected memory growth in {mod_under_test.__name__}: {growth_bytes} bytes"
+                )
+
+        # d) All 4 branches of _utf8_len_bounded and MessageBuilder._validate_html_and_text_sizes
+        assert (
+            _utf8_len_bounded("a" * (MessageBuilder.MAX_PART_SIZE + 5), MessageBuilder.MAX_PART_SIZE)
+            == MessageBuilder.MAX_PART_SIZE + 5
+        )
+        assert (
+            _utf8_len_bounded("ї" * (MessageBuilder.MAX_PART_SIZE + 10), MessageBuilder.MAX_PART_SIZE)
+            > MessageBuilder.MAX_PART_SIZE
+        )
+
+        with patch.object(MessageBuilder, "GMAIL_CLIP_BYTES", 100), patch.object(MessageBuilder, "MAX_PART_SIZE", 64):
+            # Multi-byte len <= limit with UTF-8 bytes > limit
+            assert _utf8_len_bounded("ї" * 40, 64) == 80
+            b_multibyte = (
+                MessageBuilder().set_sender("a@example.com").add_recipient("b@example.com").set_content(html="ї" * 40)
+            )
+            with pytest.raises(ValueError, match="HTMLPart exceeds 5MB safe limit"):
+                b_multibyte.build()
+
+            # Unpaired surrogate prefix: 10 surrogates + 64 ASCII passes, 10 surrogates + 65 ASCII raises
+            ok_surrogate = "\ud800" * 10 + "a" * 64
+            bad_surrogate = "\ud800" * 10 + "a" * 65
+            assert _utf8_len_bounded(ok_surrogate, 64) == 64
+            assert _utf8_len_bounded(bad_surrogate, 64) == 65
+            msg_ok = (
+                MessageBuilder()
+                .set_sender("a@example.com")
+                .add_recipient("b@example.com")
+                .set_content(text=ok_surrogate)
+                .build()
+            )
+            assert msg_ok.get("TextPart") == ok_surrogate
+            b_bad = (
+                MessageBuilder()
+                .set_sender("a@example.com")
+                .add_recipient("b@example.com")
+                .set_content(text=bad_surrogate)
+            )
+            with pytest.raises(ValueError, match="TextPart exceeds 5MB safe limit"):
+                b_bad.build()
+
+        # e) Bounded non-sniffing HTTP error decoding & JSON extraction coverage
+        import io
+
+        from mailjet_rest.errors import (
+            MAX_ERROR_BODY_CHARS,
+            MailjetApiError,
+            extract_error_detail,
+            raise_mapped_http_error,
+            read_bounded_response_text,
+        )
+        from mailjet_rest.utils.telemetry import log_api_response
+
+        def _make_raw_response(
+            payload: bytes,
+            *,
+            status_code: int = 200,
+            encoding: str | None = None,
+        ) -> requests.Response:
+            resp = requests.Response()
+            resp.status_code = status_code
+            resp.encoding = encoding
+            resp.raw = io.BytesIO(payload)
+            return resp
+
+        def _forbid_apparent_encoding(_self: Any) -> str:
+            raise AssertionError("apparent_encoding must not be invoked for error body decoding")
+
+        with patch.object(requests.Response, "apparent_encoding", property(_forbid_apparent_encoding)):
+            bin_resp = _make_raw_response(
+                b"\xff\xfe\xfd" + (b"Z" * (MAX_ERROR_BODY_CHARS + 128)),
+                status_code=502,
+            )
+            with pytest.raises(MailjetApiError) as exc_bin:
+                raise_mapped_http_error(bin_resp, RuntimeError("upstream binary 502"))
+            assert exc_bin.value.response_body.endswith("...[truncated]")
+
+            test_logger = logging.getLogger("mailjet_rest.test.bounded_error")
+            log_api_response(test_logger, "POST", "https://api.mailjet.com/v3/send", bin_resp, "")
+
+            latin1_resp = _make_raw_response("café".encode("latin-1"), encoding="iso-8859-1")
+            assert read_bounded_response_text(latin1_resp) == "café"
+
+            bogus_enc_resp = _make_raw_response(b"fallback-utf8", encoding="unknown-bogus-codec")
+            assert read_bounded_response_text(bogus_enc_resp) == "fallback-utf8"
+
+            empty_resp = _make_raw_response(b"")
+            assert read_bounded_response_text(empty_resp) == ""
+            assert extract_error_detail(empty_resp, "") == ""
+
+            none_content_resp = types.SimpleNamespace(encoding=None, content=None)
+            assert read_bounded_response_text(none_content_resp) == ""
+            assert extract_error_detail(none_content_resp, "") == ""
+
+            bom_json_resp = _make_raw_response(b'\xef\xbb\xbf{"ErrorMessage":"bom detail"}')
+            assert extract_error_detail(bom_json_resp, "") == ": bom detail"
+
+            declared_json_resp = _make_raw_response('{"ErrorMessage":"café"}'.encode("latin-1"), encoding="iso-8859-1")
+            assert extract_error_detail(declared_json_resp, "") == ": café"
+
+            override_resp = types.SimpleNamespace(
+                encoding=None,
+                content=b"ignored",
+                text="instance text override",
+                json=lambda: {"ErrorMessage": "instance json override"},
+            )
+            assert read_bounded_response_text(override_resp) == "instance text override"
+            assert extract_error_detail(override_resp, "") == ": instance json override"
+
+            class _NonBytesResp:
+                encoding = None
+                content = "not-bytes"
+
+                @property
+                def text(self) -> str:
+                    return "fallback text"
+
+            assert read_bounded_response_text(_NonBytesResp()) == "fallback text"
+
+            class _NoContentResp:
+                encoding = None
+
+                @property
+                def text(self) -> str:
+                    return "no-content text"
+
+            assert read_bounded_response_text(_NoContentResp()) == "no-content text"
+
+            from unittest.mock import MagicMock
+
+            mock_resp = MagicMock(spec=requests.Response, encoding=None, content=None)
+            mock_resp.json.return_value = {"ErrorMessage": "mock detail"}
+            assert extract_error_detail(mock_resp, "") == ": mock detail"
+            assert mock_resp.json.called
+
+            assert read_bounded_response_text(_make_raw_response(b"abcdefghij"), max_chars=-5) == "abcdefgh"
+    finally:
+        if tracemalloc.is_tracing():
+            tracemalloc.stop()
+        logging.disable(prev_disable)
+        for alias, mod in loaded_modules:
+            for attr in ("_client", "_base_client"):
+                client_obj = getattr(mod, attr, None)
+                if client_obj is not None:
+                    with suppress(Exception):
+                        client_obj.close()
+            sys.modules.pop(alias, None)
+        if injected:
+            sys.modules.pop("atheris", None)
+        if prev_atheris is not None:
+            sys.modules["atheris"] = prev_atheris

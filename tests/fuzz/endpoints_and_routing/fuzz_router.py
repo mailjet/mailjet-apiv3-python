@@ -1,3 +1,4 @@
+import gc
 import sys
 
 import atheris
@@ -9,6 +10,10 @@ with atheris.instrument_imports(include=["mailjet_rest"]):
     from mailjet_rest.config import Config
     from mailjet_rest.endpoint import Endpoint
     from mailjet_rest.utils.guardrails import SecurityGuard
+
+
+_client = Client(auth=("test", "test"), version="v3", max_retries=0)
+_exec_count = 0
 
 
 def fuzz_config(fdp: atheris.FuzzedDataProvider) -> None:
@@ -54,10 +59,15 @@ def fuzz_routing(fdp: atheris.FuzzedDataProvider) -> None:
 
 def fuzz_telemetry_and_difflib(fdp: atheris.FuzzedDataProvider) -> None:
     """Target 3: Telemetry Extraction and Difflib Typo Fallback."""
+    global _exec_count
+    _exec_count += 1
+    if _exec_count % 2000 == 0:
+        _client._endpoint_cache.clear()
+        gc.collect()
+
     # Fuzz difflib resilience
-    client = Client(auth=("test", "test"), version="v3")
     try:
-        getattr(client, fdp.ConsumeUnicodeNoSurrogates(30))
+        getattr(_client, fdp.ConsumeUnicodeNoSurrogates(30))
     except AttributeError:
         # Expected validation/fuzzing error; ignore so the fuzzer can continue.  # noqa: S110
         pass

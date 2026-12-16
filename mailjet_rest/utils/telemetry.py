@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
-from mailjet_rest.errors import MAX_ERROR_LOG_CHARS, sanitize_error_text
+from mailjet_rest.errors import MAX_ERROR_LOG_CHARS, read_bounded_response_text, sanitize_error_text
 from mailjet_rest.types import _ALLOWED_TRACE_FIELDS
 from mailjet_rest.utils.guardrails import SecurityGuard
 
@@ -61,7 +61,10 @@ def log_api_response(
     """Log formatted, truncated, and control-char-neutralized API lifecycle events."""
     status_code = getattr(response, "status_code", None)
     if isinstance(status_code, int) and status_code >= 400:
-        safe_body = sanitize_error_text(getattr(response, "text", ""), max_chars=max_chars)
+        safe_body = sanitize_error_text(
+            read_bounded_response_text(response, max_chars=max_chars),
+            max_chars=max_chars,
+        )
         log.error("API Error %s | %s %s%s | Response: %s", status_code, method, url, trace_str, safe_body)
     else:
         log.debug("API Success %s | %s %s%s", status_code or 200, method, url, trace_str)

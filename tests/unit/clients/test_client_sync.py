@@ -486,9 +486,12 @@ def test_client_getattr_shutdown_guard_for_del(monkeypatch: pytest.MonkeyPatch) 
 def test_client_lazy_httpx2_failures_auth_warnings_and_timeout_recovery() -> None:
     """Cover _get_httpx2 ImportError, __getattr__, auth=None warning, timeout mutation recovery, and stream reset."""
     client_mod = importlib.import_module("mailjet_rest.client")
+    compat_mod = importlib.import_module("mailjet_rest._httpx_compat")
     orig_cache = list(client_mod._httpx2_cache)
+    orig_compat_cache = list(compat_mod._httpx2_cache)
     try:
         client_mod._httpx2_cache.clear()
+        compat_mod._httpx2_cache.clear()
         orig_import = importlib.import_module
 
         def _fail_httpx2(name: str, package: str | None = None) -> Any:
@@ -500,6 +503,7 @@ def test_client_lazy_httpx2_failures_auth_warnings_and_timeout_recovery() -> Non
             assert client_mod._get_httpx2() is None
     finally:
         client_mod._httpx2_cache[:] = orig_cache
+        compat_mod._httpx2_cache[:] = orig_compat_cache
 
     assert getattr(client_mod, "Endpoint").__name__ == "Endpoint"
     assert getattr(client_mod, "AsyncEndpoint").__name__ == "AsyncEndpoint"

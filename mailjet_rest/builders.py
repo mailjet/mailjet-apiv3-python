@@ -38,6 +38,17 @@ _CID_REF_RE: Final = re.compile(r"""cid:([^\s"'<>]+)""", re.IGNORECASE)
 _TRACKING_MODES: Final[frozenset[str]] = frozenset({"enabled", "disabled"})
 
 
+def _utf8_len_bounded(value: str, limit: int) -> int:
+    """Return the UTF-8 byte length of *value*, short-circuiting oversized prefixes."""
+    if value.isascii():
+        return len(value)
+    if len(value) > limit:
+        prefix_bytes = len(value[: limit + 1].encode("utf-8", errors="ignore"))
+        if prefix_bytes > limit:
+            return prefix_bytes
+    return len(value.encode("utf-8", errors="ignore"))
+
+
 def _clone_message_payload(payload: Mapping[str, Any]) -> SendV31Message:
     cloned: dict[str, Any] = dict(payload)
     for list_key in ("To", "Cc", "Bcc"):
@@ -517,7 +528,7 @@ class MessageBuilder(_BaseContentBuilder):
         html_part = self._payload.get("HTMLPart")
         html_bytes_len = 0
         if isinstance(html_part, str) and len(html_part) > self.GMAIL_CLIP_BYTES // 4:
-            html_bytes_len = len(html_part.encode("utf-8", errors="ignore"))
+            html_bytes_len = _utf8_len_bounded(html_part, self.MAX_PART_SIZE)
             if html_bytes_len > self.MAX_PART_SIZE:
                 msg = "Security Violation: HTMLPart exceeds 5MB safe limit."
                 raise ValueError(msg)
@@ -526,7 +537,7 @@ class MessageBuilder(_BaseContentBuilder):
         if (
             isinstance(text_part, str)
             and len(text_part) > self.MAX_PART_SIZE // 4
-            and len(text_part.encode("utf-8", errors="ignore")) > self.MAX_PART_SIZE
+            and _utf8_len_bounded(text_part, self.MAX_PART_SIZE) > self.MAX_PART_SIZE
         ):
             msg = "Security Violation: TextPart exceeds 5MB safe limit."
             raise ValueError(msg)

@@ -353,11 +353,15 @@ perf_profile() {
 # ==============================================================================
 audit_deps() {
     info "Running pip-audit for known vulnerabilities..."
-    if [[ -n "${CONDA_PREFIX:-}" ]]; then
-        pip-audit --skip-editable --disable-pip
-    else
-        pip-audit --strict --skip-editable --disable-pip
-    fi
+    local audit_venv="${PWD}/.audit-venv"
+    rm -rf "${audit_venv}"
+    python -m venv "${audit_venv}"
+    trap 'rm -rf "${audit_venv}"' RETURN
+    "${audit_venv}/bin/pip" install --no-cache-dir --quiet ".[async,speedups,tests,linting]"
+    "${audit_venv}/bin/pip" uninstall -y --quiet mailjet-rest
+    PIPAPI_PYTHON_LOCATION="${audit_venv}/bin/python" pip-audit --strict --skip-editable
+    rm -rf "${audit_venv}"
+    trap - RETURN
 
     if command -v osv-scanner >/dev/null 2>&1; then
         info "Running Google OSV-Scanner..."

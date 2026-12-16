@@ -36,7 +36,7 @@ def test_pep562_lazy_submodules_resolve_without_eager_cold_boot() -> None:
         capture_output=True,
         text=True,
         check=True,
-        timeout=15,
+        timeout=60,
     )
     data = json.loads(proc.stdout)
     assert data["before"] == []

@@ -15,7 +15,7 @@
 - **Opt-In Unclosed Client Leak Warnings (`warn_unclosed=False` default & `BaseClient.__del__` replacement):**
   `warn_unclosed` remains `False` by default for full `v1.10.0` backward compatibility. `BaseClient.__del__` has been replaced by a cycle-free `weakref.finalize` guard: pass `warn_unclosed=True` to `Client`, `AsyncClient`, or `Config` to emit a `ResourceWarning` if a client is garbage-collected without exiting a context manager (`with` / `async with`) or calling `.close()` / `.aclose()`.
 - **Custom User-Agent Prefix (`user_agent`):**
-  The default `User-Agent` remains `mailjet-apiv3-python/<version>`. Pass `user_agent="my-service/1.0"` to `Client`, `AsyncClient`, or `Config` to prepend a CRLF-validated application prefix (`"my-service/1.0 mailjet-apiv3-python/<version>"`).
+  The default `User-Agent` remains `mailjet-apiv3-python/v<version>`. Pass `user_agent="my-service/1.0"` to `Client`, `AsyncClient`, or `Config` to prepend a CRLF-validated application prefix (`"my-service/1.0 mailjet-apiv3-python/v<version>"`).
 - **Custom `ssl_context`, Secret Redaction & CNSA 2.0 / PQC TLS Hardening:**
   Pass a custom stdlib `ssl.SSLContext` (`ssl_context=...`) to `Client`, `AsyncClient`, or `Config` (`repr(config)` automatically masks sensitive proxy/credential fields). `SecurityGuard.create_tls_context()` uses pure stdlib `ssl` and prioritizes ML-KEM hybrid and P-384+ key-exchange groups when supported by OpenSSL, with `MAILJET_TLS_STRICT_PQC=1` (or `allow_256bit_ecc=False`) available to disable standalone 256-bit curves.
 
