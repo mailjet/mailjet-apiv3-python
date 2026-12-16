@@ -78,7 +78,11 @@ def record_debug_telemetry(
     data: Any,
     headers: HeadersMapping | None,
 ) -> None:
-    """Emit debug trace logs for successful API responses when DEBUG logging is active."""
+    """Emit debug trace logs for successful API responses when DEBUG logging is active.
+
+    .. deprecated:: 1.12.0
+        Prefer ``extract_telemetry`` paired with ``log_api_response`` directly.
+    """
     if getattr(response, "status_code", None) in {200, 201, 204} and log.isEnabledFor(logging.DEBUG):
         trace_suffix, _ = extract_telemetry(data, headers)
         log_api_response(log, method, url, response, trace_suffix)

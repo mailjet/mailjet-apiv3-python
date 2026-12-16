@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 from typing import TYPE_CHECKING, Any, Final
 
 from mailjet_rest.errors import ValidationError
@@ -84,6 +85,9 @@ def build_spam_guard_parser() -> type[Any]:
     return _SpamGuardParser
 
 
+_LAZY_PARSER_LOCK: Final = threading.RLock()
+
+
 class LazyHtmlGuardMeta(type):
     """Defer importing html.parser until HTML safety checks run."""
 
@@ -92,13 +96,24 @@ class LazyHtmlGuardMeta(type):
 
         Returns:
             Any: The lazily built parser class.
+
+        Raises:
+            AttributeError: If ``name`` is not ``_SpamGuardParser``.
         """
-        if name == "_SpamGuardParser":
-            parser_cls = build_spam_guard_parser()
+        if name != "_SpamGuardParser":
+            msg = f"type object {cls.__name__!r} has no attribute {name!r}"
+            raise AttributeError(msg)
+        with _LAZY_PARSER_LOCK:
+            cached = cls.__dict__.get("_SpamGuardParser")
+            if cached is not None:
+                return cached
+        parser_cls = build_spam_guard_parser()
+        with _LAZY_PARSER_LOCK:
+            existing = cls.__dict__.get("_SpamGuardParser")
+            if existing is not None:
+                return existing
             type.__setattr__(cls, "_SpamGuardParser", parser_cls)
             return parser_cls
-        msg = f"type object {cls.__name__!r} has no attribute {name!r}"
-        raise AttributeError(msg)
 
 
 def analyze_html_safety(
