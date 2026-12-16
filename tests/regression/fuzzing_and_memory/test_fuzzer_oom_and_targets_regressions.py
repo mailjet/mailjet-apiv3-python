@@ -709,6 +709,13 @@ def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_valida
                 assert not local_exc_lists, f"{panic_fname}:{panic_fn_node.name} must not build a local exceptions list"
 
         # c) 500 iterations of fuzz_evil_server and fuzz_network_chaos under tracemalloc (< 256 KB net growth)
+        # Force requests to use charset_normalizer when available so local runs match clean CI runners without chardet.
+        import importlib
+        from contextlib import ExitStack
+
+        import requests.compat
+        import requests.models
+
         chaos_mod = _load_fuzz_module("fuzz_network_chaos.py", "fuzz_network_chaos_timeout_under_test")
         loaded_modules.append(("fuzz_network_chaos_timeout_under_test", chaos_mod))
         sample_payload = b"A" * 64
@@ -716,24 +723,30 @@ def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_valida
         def _iter_payload(i: int) -> bytes:
             return bytes([i % 256, (i * 7) % 256, (i * 13) % 256]) + sample_payload + bytes([i % 256])
 
-        for mod_under_test in (evil_mod, chaos_mod):
-            for warm_idx in range(16):
-                mod_under_test.TestOneInput(_iter_payload(warm_idx))
-            gc.collect()
-            tracemalloc.start()
-            try:
-                snap_before = tracemalloc.take_snapshot()
-                for idx in range(500):
-                    mod_under_test.TestOneInput(_iter_payload(idx))
+        with ExitStack() as chardet_stack:
+            with suppress(ImportError):
+                cn_mod = importlib.import_module("charset_normalizer")
+                chardet_stack.enter_context(patch.object(requests.compat, "chardet", cn_mod))
+                chardet_stack.enter_context(patch.object(requests.models, "chardet", cn_mod))
+
+            for mod_under_test in (evil_mod, chaos_mod):
+                for warm_idx in range(16):
+                    mod_under_test.TestOneInput(_iter_payload(warm_idx))
                 gc.collect()
-                snap_after = tracemalloc.take_snapshot()
-            finally:
-                tracemalloc.stop()
-            stats = snap_after.compare_to(snap_before, "lineno")
-            growth_bytes = sum(stat.size_diff for stat in stats)
-            assert growth_bytes < 256 * 1024, (
-                f"Unexpected memory growth in {mod_under_test.__name__}: {growth_bytes} bytes"
-            )
+                tracemalloc.start()
+                try:
+                    snap_before = tracemalloc.take_snapshot()
+                    for idx in range(500):
+                        mod_under_test.TestOneInput(_iter_payload(idx))
+                    gc.collect()
+                    snap_after = tracemalloc.take_snapshot()
+                finally:
+                    tracemalloc.stop()
+                stats = snap_after.compare_to(snap_before, "lineno")
+                growth_bytes = sum(stat.size_diff for stat in stats)
+                assert growth_bytes < 256 * 1024, (
+                    f"Unexpected memory growth in {mod_under_test.__name__}: {growth_bytes} bytes"
+                )
 
         # d) All 4 branches of _utf8_len_bounded and MessageBuilder._validate_html_and_text_sizes
         assert (
@@ -775,6 +788,102 @@ def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_valida
             )
             with pytest.raises(ValueError, match="TextPart exceeds 5MB safe limit"):
                 b_bad.build()
+
+        # e) Bounded non-sniffing HTTP error decoding & JSON extraction coverage
+        import io
+
+        from mailjet_rest.errors import (
+            MAX_ERROR_BODY_CHARS,
+            MailjetApiError,
+            extract_error_detail,
+            raise_mapped_http_error,
+            read_bounded_response_text,
+        )
+        from mailjet_rest.utils.telemetry import log_api_response
+
+        def _make_raw_response(
+            payload: bytes,
+            *,
+            status_code: int = 200,
+            encoding: str | None = None,
+        ) -> requests.Response:
+            resp = requests.Response()
+            resp.status_code = status_code
+            resp.encoding = encoding
+            resp.raw = io.BytesIO(payload)
+            return resp
+
+        def _forbid_apparent_encoding(_self: Any) -> str:
+            raise AssertionError("apparent_encoding must not be invoked for error body decoding")
+
+        with patch.object(requests.Response, "apparent_encoding", property(_forbid_apparent_encoding)):
+            bin_resp = _make_raw_response(
+                b"\xff\xfe\xfd" + (b"Z" * (MAX_ERROR_BODY_CHARS + 128)),
+                status_code=502,
+            )
+            with pytest.raises(MailjetApiError) as exc_bin:
+                raise_mapped_http_error(bin_resp, RuntimeError("upstream binary 502"))
+            assert exc_bin.value.response_body.endswith("...[truncated]")
+
+            test_logger = logging.getLogger("mailjet_rest.test.bounded_error")
+            log_api_response(test_logger, "POST", "https://api.mailjet.com/v3/send", bin_resp, "")
+
+            latin1_resp = _make_raw_response("café".encode("latin-1"), encoding="iso-8859-1")
+            assert read_bounded_response_text(latin1_resp) == "café"
+
+            bogus_enc_resp = _make_raw_response(b"fallback-utf8", encoding="unknown-bogus-codec")
+            assert read_bounded_response_text(bogus_enc_resp) == "fallback-utf8"
+
+            empty_resp = _make_raw_response(b"")
+            assert read_bounded_response_text(empty_resp) == ""
+            assert extract_error_detail(empty_resp, "") == ""
+
+            none_content_resp = types.SimpleNamespace(encoding=None, content=None)
+            assert read_bounded_response_text(none_content_resp) == ""
+            assert extract_error_detail(none_content_resp, "") == ""
+
+            bom_json_resp = _make_raw_response(b'\xef\xbb\xbf{"ErrorMessage":"bom detail"}')
+            assert extract_error_detail(bom_json_resp, "") == ": bom detail"
+
+            declared_json_resp = _make_raw_response('{"ErrorMessage":"café"}'.encode("latin-1"), encoding="iso-8859-1")
+            assert extract_error_detail(declared_json_resp, "") == ": café"
+
+            override_resp = types.SimpleNamespace(
+                encoding=None,
+                content=b"ignored",
+                text="instance text override",
+                json=lambda: {"ErrorMessage": "instance json override"},
+            )
+            assert read_bounded_response_text(override_resp) == "instance text override"
+            assert extract_error_detail(override_resp, "") == ": instance json override"
+
+            class _NonBytesResp:
+                encoding = None
+                content = "not-bytes"
+
+                @property
+                def text(self) -> str:
+                    return "fallback text"
+
+            assert read_bounded_response_text(_NonBytesResp()) == "fallback text"
+
+            class _NoContentResp:
+                encoding = None
+
+                @property
+                def text(self) -> str:
+                    return "no-content text"
+
+            assert read_bounded_response_text(_NoContentResp()) == "no-content text"
+
+            from unittest.mock import MagicMock
+
+            mock_resp = MagicMock(spec=requests.Response, encoding=None, content=None)
+            mock_resp.json.return_value = {"ErrorMessage": "mock detail"}
+            assert extract_error_detail(mock_resp, "") == ": mock detail"
+            assert mock_resp.json.called
+
+            assert read_bounded_response_text(_make_raw_response(b"abcdefghij"), max_chars=-5) == "abcdefgh"
     finally:
         if tracemalloc.is_tracing():
             tracemalloc.stop()

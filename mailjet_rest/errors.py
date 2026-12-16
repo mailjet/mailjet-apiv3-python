@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import json
 import re
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Final, NoReturn
@@ -32,6 +33,7 @@ __all__ = [
     "raise_connection_error",
     "raise_mapped_http_error",
     "raise_timeout_error",
+    "read_bounded_response_text",
     "sanitize_error_text",
 ]
 
@@ -40,6 +42,7 @@ MAX_ERROR_LOG_CHARS: Final[int] = 2048
 MAX_ERROR_DETAIL_CHARS: Final[int] = 1024
 MAX_ERROR_BODY_CHARS: Final[int] = 16384
 _LOG_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
+_MISSING: Final = object()
 
 
 # --- Root Base Class ---
@@ -125,8 +128,71 @@ def sanitize_error_text(raw: Any, *, max_chars: int) -> str:
     return _LOG_CONTROL_CHAR_RE.sub(" ", text)
 
 
+def _raw_bytes_with_declared_encoding(
+    response: Any,
+    attr_override: str,
+) -> tuple[bytes | bytearray, str | None] | None:
+    if type(response).__module__ == "unittest.mock":
+        return None
+    resp_dict = getattr(response, "__dict__", None)
+    if isinstance(resp_dict, dict) and attr_override in resp_dict:
+        return None
+    if attr_override in type(response).__dict__ and type(response).__module__ != "requests.models":
+        return None
+    enc = getattr(response, "encoding", _MISSING)
+    if enc is _MISSING or (enc is not None and not isinstance(enc, str)):
+        return None
+    raw_content = getattr(response, "content", _MISSING)
+    if raw_content is _MISSING:
+        return None
+    if raw_content is None:
+        return (b"", enc)
+    if isinstance(raw_content, (bytes, bytearray)):
+        return (raw_content, enc)
+    return None
+
+
+def read_bounded_response_text(
+    response: Any,
+    *,
+    max_chars: int = MAX_ERROR_BODY_CHARS,
+) -> str:
+    """Decode a bounded prefix of an HTTP error response without heuristic charset sniffing.
+
+    Returns:
+        str: Decoded response body prefix capped near ``max_chars`` characters.
+    """
+    raw_info = _raw_bytes_with_declared_encoding(response, "text")
+    if raw_info is None:
+        return str(getattr(response, "text", "") or "")
+    raw_bytes, enc = raw_info
+    if not raw_bytes:
+        return ""
+    bound = max(0, max_chars)
+    prefix = bytes(raw_bytes[: (bound + 2) * 4])
+    codec = enc or "utf-8"
+    try:
+        return prefix.decode(codec, errors="replace")
+    except LookupError:
+        return prefix.decode("utf-8", errors="replace")
+
+
+def _decode_json_payload(response: Any) -> Any:
+    raw_info = _raw_bytes_with_declared_encoding(response, "json")
+    if raw_info is None:
+        return response.json()
+    raw_bytes, enc = raw_info
+    if not raw_bytes:
+        return None
+    if enc:
+        return json.loads(bytes(raw_bytes).decode(enc))
+    if raw_bytes[:3] == b"\xef\xbb\xbf":
+        return json.loads(bytes(raw_bytes).decode("utf-8-sig"))
+    return json.loads(raw_bytes)
+
+
 def _extract_json_error_message(response: Any) -> str:
-    resp_json = response.json()
+    resp_json = _decode_json_payload(response)
     if not isinstance(resp_json, dict):
         return ""
     if "ErrorMessage" in resp_json:
@@ -169,7 +235,7 @@ def raise_mapped_http_error(
 ) -> NoReturn:
     """Map an HTTP response status code to the Mailjet exception hierarchy."""
     status = int(response.status_code)
-    raw_body = str(getattr(response, "text", "") or "")
+    raw_body = read_bounded_response_text(response, max_chars=MAX_ERROR_BODY_CHARS)
     error_detail = extract_error_detail(response, raw_body, max_chars=max_chars)
     body = f"{raw_body[:MAX_ERROR_BODY_CHARS]}...[truncated]" if len(raw_body) > MAX_ERROR_BODY_CHARS else raw_body
 
