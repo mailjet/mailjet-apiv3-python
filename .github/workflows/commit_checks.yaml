@@ -79,6 +79,7 @@ jobs:
           pyright mailjet_rest
           slotscheck -m mailjet_rest
           python scripts/check_stubs.py --check
+          python scripts/check_semver_surface.py --check
           python scripts/stamp_sbom.py --check-vex security/mailjet-rest.openvex.json
           python scripts/check_codeql_hygiene.py
           python scripts/verify_openapi_parity.py --allow-missing-specs
@@ -191,6 +192,7 @@ jobs:
         run: |
           slotscheck -m mailjet_rest
           python scripts/check_stubs.py --check
+          python scripts/check_semver_surface.py --check
           python scripts/stamp_sbom.py --check-vex security/mailjet-rest.openvex.json
 
       - name: Run offline test suite on Python 3.14t
