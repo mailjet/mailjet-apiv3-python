@@ -25,6 +25,13 @@ _client = Client(auth=("test", "test"), version="v3", max_retries=0)
 _original_send = _client.session.send
 _exec_count = 0
 
+_TRANSPORT_PANICS: tuple[tuple[type[requests.exceptions.RequestException], str], ...] = (
+    (requests.exceptions.ConnectionError, "Fuzzed Connection Drop"),
+    (requests.exceptions.Timeout, "Fuzzed Timeout"),
+    (requests.exceptions.TooManyRedirects, "Infinite Redirect Loop"),
+    (requests.exceptions.ChunkedEncodingError, "Fuzzed Chunk Error"),
+)
+
 
 def TestOneInput(data: bytes) -> None:
     global _exec_count
@@ -40,13 +47,8 @@ def TestOneInput(data: bytes) -> None:
     def evil_send(request: Any, **kwargs: Any) -> requests.Response:
         if fdp.ConsumeBool():
             # 1. Simulate violent network transport panics
-            exceptions = [
-                requests.exceptions.ConnectionError("Fuzzed Connection Drop"),
-                requests.exceptions.Timeout("Fuzzed Timeout"),
-                requests.exceptions.TooManyRedirects("Infinite Redirect Loop"),
-                requests.exceptions.ChunkedEncodingError("Fuzzed Chunk Error"),
-            ]
-            raise fdp.PickValueInList(exceptions)
+            exc_cls, exc_msg = fdp.PickValueInList(_TRANSPORT_PANICS)
+            raise exc_cls(exc_msg)
 
         # 2. Simulate malformed upstream API JSON and semantic error payloads
         resp = requests.Response()

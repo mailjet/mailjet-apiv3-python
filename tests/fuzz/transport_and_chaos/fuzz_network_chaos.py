@@ -28,6 +28,14 @@ _client = Client(auth=("mock_api_key", "mock_secret_key"), version="v3", max_ret
 _original_send = _client.session.send
 _exec_count = 0
 
+_REQUESTS_PANICS: tuple[tuple[type[requests.exceptions.RequestException], str], ...] = (
+    (requests.exceptions.ConnectionError, "Fuzzed: Remote host closed connection"),
+    (requests.exceptions.Timeout, "Fuzzed: Request connection/read timed out"),
+    (requests.exceptions.ChunkedEncodingError, "Fuzzed: Incomplete chunk stream received"),
+    (requests.exceptions.ContentDecodingError, "Fuzzed: Failed to decode compressed stream"),
+    (requests.exceptions.TooManyRedirects, "Fuzzed: Infinite 30x redirection loop"),
+)
+
 
 def TestOneInput(data: bytes) -> None:
     global _exec_count
@@ -49,31 +57,27 @@ def TestOneInput(data: bytes) -> None:
         # MODE 0: Low-Level urllib3 Socket & Protocol Panics
         # -----------------------------------------------------------
         if chaos_mode == 0:
-            urllib3_exceptions = [
-                urllib3.exceptions.ProtocolError("Fuzzed: Socket connection broken or reset"),
-                urllib3.exceptions.DecodeError("Fuzzed: Corrupted response compression/encoding"),
-                urllib3.exceptions.ReadTimeoutError(
+            panic_kind = fdp.PickValueInList((0, 1, 2, 3, 4))
+            if panic_kind == 0:
+                raise urllib3.exceptions.ProtocolError("Fuzzed: Socket connection broken or reset")
+            if panic_kind == 1:
+                raise urllib3.exceptions.DecodeError("Fuzzed: Corrupted response compression/encoding")
+            if panic_kind == 2:
+                raise urllib3.exceptions.ReadTimeoutError(
                     pool=None,  # type: ignore[arg-type]
                     url=request.url or "https://api.mailjet.com",
                     message="Fuzzed: Read timed out on socket stream",
-                ),
-                urllib3.exceptions.SSLError("Fuzzed: TLS/SSL handshake negotiation panic"),
-                urllib3.exceptions.ResponseNotChunked("Fuzzed: Expected chunked payload framing"),
-            ]
-            raise fdp.PickValueInList(urllib3_exceptions)
+                )
+            if panic_kind == 3:
+                raise urllib3.exceptions.SSLError("Fuzzed: TLS/SSL handshake negotiation panic")
+            raise urllib3.exceptions.ResponseNotChunked("Fuzzed: Expected chunked payload framing")
 
         # -----------------------------------------------------------
         # MODE 1: Mid-Tier requests Transport Failures
         # -----------------------------------------------------------
         if chaos_mode == 1:
-            requests_exceptions = [
-                requests.exceptions.ConnectionError("Fuzzed: Remote host closed connection"),
-                requests.exceptions.Timeout("Fuzzed: Request connection/read timed out"),
-                requests.exceptions.ChunkedEncodingError("Fuzzed: Incomplete chunk stream received"),
-                requests.exceptions.ContentDecodingError("Fuzzed: Failed to decode compressed stream"),
-                requests.exceptions.TooManyRedirects("Fuzzed: Infinite 30x redirection loop"),
-            ]
-            raise fdp.PickValueInList(requests_exceptions)
+            exc_cls, exc_msg = fdp.PickValueInList(_REQUESTS_PANICS)
+            raise exc_cls(exc_msg)
 
         # -----------------------------------------------------------
         # MODE 2: Evil Server Responses (Malformed Bodies & Headers)

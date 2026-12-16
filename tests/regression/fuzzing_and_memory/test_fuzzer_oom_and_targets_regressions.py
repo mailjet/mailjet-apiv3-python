@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import base64
 from contextlib import nullcontext, suppress
+import gc
 import importlib.util
 import io
 import json
@@ -643,6 +644,7 @@ def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_valida
     """Regression test for fuzz_evil_server/fuzz_client timeout artifacts, fuzzer Client reuse, and _utf8_len_bounded."""
     from mailjet_rest.builders import MessageBuilder, _utf8_len_bounded
 
+    prev_atheris = sys.modules.pop("atheris", None)
     _, injected = _ensure_atheris_stub()
     prev_disable = logging.root.manager.disable
     loaded_modules: list[tuple[str, Any]] = []
@@ -690,22 +692,45 @@ def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_valida
         fuzz_client_src = _resolve_fuzz_path("fuzz_client.py").read_text(encoding="utf-8")
         assert "60000" not in fuzz_client_src
 
-        # c) 500 iterations of fuzz_evil_server and fuzz_network_chaos under tracemalloc (< 256 KB growth)
+        for panic_fname in ("fuzz_evil_server.py", "fuzz_network_chaos.py", "fuzz_async_evil_server.py"):
+            panic_src = _resolve_fuzz_path(panic_fname).read_text(encoding="utf-8")
+            assert "urllib3_exceptions" not in panic_src and "requests_exceptions" not in panic_src
+            panic_tree = ast.parse(panic_src)
+            for panic_fn_node in (
+                node for node in panic_tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ):
+                local_exc_lists = [
+                    assign
+                    for assign in ast.walk(panic_fn_node)
+                    if isinstance(assign, ast.Assign)
+                    and isinstance(assign.value, ast.List)
+                    and any(isinstance(t, ast.Name) and t.id == "exceptions" for t in assign.targets)
+                ]
+                assert not local_exc_lists, f"{panic_fname}:{panic_fn_node.name} must not build a local exceptions list"
+
+        # c) 500 iterations of fuzz_evil_server and fuzz_network_chaos under tracemalloc (< 256 KB net growth)
         chaos_mod = _load_fuzz_module("fuzz_network_chaos.py", "fuzz_network_chaos_timeout_under_test")
         loaded_modules.append(("fuzz_network_chaos_timeout_under_test", chaos_mod))
         sample_payload = b"A" * 64
+
+        def _iter_payload(i: int) -> bytes:
+            return bytes([i % 256, (i * 7) % 256, (i * 13) % 256]) + sample_payload + bytes([i % 256])
+
         for mod_under_test in (evil_mod, chaos_mod):
-            for _ in range(10):
-                mod_under_test.TestOneInput(sample_payload)
+            for warm_idx in range(16):
+                mod_under_test.TestOneInput(_iter_payload(warm_idx))
+            gc.collect()
             tracemalloc.start()
-            snap_before = tracemalloc.take_snapshot()
-            for idx in range(500):
-                mod_under_test.TestOneInput(sample_payload + bytes([idx % 256]))
-            snap_after = tracemalloc.take_snapshot()
-            tracemalloc.stop()
-            growth_bytes = sum(
-                stat.size_diff for stat in snap_after.compare_to(snap_before, "lineno") if stat.size_diff > 0
-            )
+            try:
+                snap_before = tracemalloc.take_snapshot()
+                for idx in range(500):
+                    mod_under_test.TestOneInput(_iter_payload(idx))
+                gc.collect()
+                snap_after = tracemalloc.take_snapshot()
+            finally:
+                tracemalloc.stop()
+            stats = snap_after.compare_to(snap_before, "lineno")
+            growth_bytes = sum(stat.size_diff for stat in stats)
             assert growth_bytes < 256 * 1024, (
                 f"Unexpected memory growth in {mod_under_test.__name__}: {growth_bytes} bytes"
             )
@@ -763,3 +788,5 @@ def test_timeout_artifacts_fcfd5faa_and_87f3d277_and_bounded_builder_utf8_valida
             sys.modules.pop(alias, None)
         if injected:
             sys.modules.pop("atheris", None)
+        if prev_atheris is not None:
+            sys.modules["atheris"] = prev_atheris
