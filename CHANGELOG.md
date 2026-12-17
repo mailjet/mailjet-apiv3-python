@@ -9,6 +9,10 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
+### Fixed
+
+- **TLS Setup on OpenSSL < 3.5:** Requests no longer fail with `NotImplementedError` on Python 3.15 linked against OpenSSL older than 3.5, where `SSLContext.get_groups()` exists but is not supported (#212).
+
 ## [1.11.0] - 2026-12-16
 
 ### Added

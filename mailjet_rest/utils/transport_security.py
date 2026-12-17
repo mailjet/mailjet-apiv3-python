@@ -90,7 +90,8 @@ def _configure_tls_groups(
     get_groups = getattr(context, "get_groups", None)
     available: set[str] = set()
     if callable(get_groups):
-        with contextlib.suppress(ssl.SSLError, OSError, AttributeError, TypeError):
+        # Python 3.15+ raises NotImplementedError when built against OpenSSL < 3.5.
+        with contextlib.suppress(ssl.SSLError, OSError, AttributeError, TypeError, NotImplementedError):
             raw_groups = get_groups()
             if isinstance(raw_groups, (list, tuple, set, frozenset)):
                 available = {str(g) for g in raw_groups}
