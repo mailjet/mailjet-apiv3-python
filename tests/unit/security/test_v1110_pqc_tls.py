@@ -82,6 +82,34 @@ def test_configure_pqc_tls_groups_branches() -> None:
     assert _configure_tls_groups(ctx_fail_unfiltered, allow_256bit_ecc=False) == ()  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("set_groups_fails", [True, False])
+def test_tls_groups_when_get_groups_is_not_implemented(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    set_groups_fails: bool,
+) -> None:
+    """Python 3.15+ on OpenSSL < 3.5 has get_groups, but calling it raises NotImplementedError (#212)."""
+    applied: list[str] = []
+
+    def get_groups(_self: ssl.SSLContext, *, include_aliases: bool = False) -> list[str]:
+        raise NotImplementedError("Getting implemented groups requires OpenSSL 3.5 or later.")
+
+    def set_groups(_self: ssl.SSLContext, groups: str, /) -> None:
+        if set_groups_fails:
+            raise ssl.SSLError("unrecognized group")
+        applied.append(groups)
+
+    monkeypatch.setattr(ssl.SSLContext, "get_groups", get_groups, raising=False)
+    monkeypatch.setattr(ssl.SSLContext, "set_groups", set_groups, raising=False)
+    monkeypatch.delenv("MAILJET_TLS_STRICT_PQC", raising=False)
+    _cached_ssl_context.cache_clear()
+    try:
+        assert isinstance(create_tls_context(), ssl.SSLContext)
+    finally:
+        _cached_ssl_context.cache_clear()
+    assert applied == ([] if set_groups_fails else [":".join(PREFERRED_TLS_GROUPS_DEFAULT)])
+
+
 def test_ts1_ts2_ts3_cert_isolation_custom_ssl_context_and_tls_versions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
