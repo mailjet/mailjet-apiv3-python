@@ -119,3 +119,197 @@ def test_ts1_ts2_ts3_cert_isolation_custom_ssl_context_and_tls_versions(
     custom_conn = SimpleNamespace(ssl_context=None, ca_certs=None, ca_cert_dir=None)
     custom_adapter.cert_verify(custom_conn, "https://api.mailjet.com/v3/REST/contact", True, None)
     assert custom_conn.ssl_context is custom_ctx
+
+
+_RECOVERABLE_GROUP_ERRORS = [
+    NotImplementedError("Getting implemented groups requires OpenSSL 3.5 or later."),
+    ssl.SSLError("unrecognized group"),
+    OSError("openssl error"),
+    ValueError("invalid group"),
+    AttributeError("missing group api"),
+    TypeError("bad group signature"),
+]
+
+
+@pytest.mark.parametrize("allow_256bit_ecc", [True, False])
+def test_configure_tls_groups_get_not_implemented_and_set_ssl_error(
+    allow_256bit_ecc: bool,
+) -> None:
+    """Issue #212: OpenSSL < 3.5 NotImplementedError + set_groups SSLError falls back to defaults."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    expected_candidates = PREFERRED_TLS_GROUPS_DEFAULT if allow_256bit_ecc else PREFERRED_TLS_GROUPS_STRICT
+    seen_set_calls: list[str] = []
+
+    class _OpenSSL30DummyCtx:
+        def get_groups(self) -> list[str]:
+            msg = "Getting implemented groups requires OpenSSL 3.5 or later."
+            raise NotImplementedError(msg)
+
+        def set_groups(self, value: str) -> None:
+            seen_set_calls.append(value)
+            msg = "[SSL] unrecognized group"
+            raise ssl.SSLError(msg)
+
+    assert _configure_tls_groups(_OpenSSL30DummyCtx(), allow_256bit_ecc=allow_256bit_ecc) == ()  # type: ignore[arg-type]
+    assert seen_set_calls == [":".join(expected_candidates)]
+
+
+@pytest.mark.parametrize("allow_256bit_ecc", [True, False])
+def test_configure_tls_groups_get_not_implemented_and_set_succeeds(
+    allow_256bit_ecc: bool,
+) -> None:
+    """When get_groups() raises NotImplementedError but set_groups() succeeds, candidates are applied."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    expected_candidates = PREFERRED_TLS_GROUPS_DEFAULT if allow_256bit_ecc else PREFERRED_TLS_GROUPS_STRICT
+
+    class _WriteOnlyGroupsCtx:
+        def __init__(self) -> None:
+            self.applied: str | None = None
+
+        def get_groups(self) -> list[str]:
+            msg = "Getting implemented groups requires OpenSSL 3.5 or later."
+            raise NotImplementedError(msg)
+
+        def set_groups(self, value: str) -> None:
+            self.applied = value
+
+    ctx = _WriteOnlyGroupsCtx()
+    result = _configure_tls_groups(ctx, allow_256bit_ecc=allow_256bit_ecc)  # type: ignore[arg-type]
+    assert result == expected_candidates
+    assert ctx.applied == ":".join(expected_candidates)
+
+
+@pytest.mark.parametrize("error", _RECOVERABLE_GROUP_ERRORS)
+def test_configure_tls_groups_suppresses_recoverable_get_groups_errors(error: Exception) -> None:
+    """Recoverable capability errors from get_groups() fall through cleanly to set_groups()."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    class _FailingGetCtx:
+        def __init__(self) -> None:
+            self.applied: str | None = None
+
+        def get_groups(self) -> list[str]:
+            raise error
+
+        def set_groups(self, value: str) -> None:
+            self.applied = value
+
+    ctx = _FailingGetCtx()
+    assert _configure_tls_groups(ctx, allow_256bit_ecc=True) == PREFERRED_TLS_GROUPS_DEFAULT  # type: ignore[arg-type]
+    assert ctx.applied == ":".join(PREFERRED_TLS_GROUPS_DEFAULT)
+
+
+@pytest.mark.parametrize("error", _RECOVERABLE_GROUP_ERRORS)
+@pytest.mark.parametrize("available_groups", [["X25519", "prime256v1"], None])
+def test_configure_tls_groups_suppresses_recoverable_set_groups_errors(
+    error: Exception,
+    available_groups: list[str] | None,
+) -> None:
+    """Recoverable capability errors from set_groups() return () in both filtered and fallback branches."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    class _FailingSetCtx:
+        def get_groups(self) -> list[str]:
+            if available_groups is None:
+                msg = "Getting implemented groups requires OpenSSL 3.5 or later."
+                raise NotImplementedError(msg)
+            return available_groups
+
+        def set_groups(self, value: str) -> None:
+            _ = value
+            raise error
+
+    assert _configure_tls_groups(_FailingSetCtx(), allow_256bit_ecc=True) == ()  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "weird_payload",
+    [
+        (),
+        [],
+        None,
+        42,
+        "X25519",
+    ],
+)
+def test_configure_tls_groups_handles_empty_and_non_collection_get_groups(
+    weird_payload: object,
+) -> None:
+    """Empty or unexpected get_groups() payloads fall through cleanly to set_groups(candidates)."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    class _WeirdGetCtx:
+        def __init__(self) -> None:
+            self.applied: str | None = None
+
+        def get_groups(self) -> object:
+            return weird_payload
+
+        def set_groups(self, value: str) -> None:
+            self.applied = value
+
+    ctx = _WeirdGetCtx()
+    assert _configure_tls_groups(ctx, allow_256bit_ecc=True) == PREFERRED_TLS_GROUPS_DEFAULT  # type: ignore[arg-type]
+    assert ctx.applied == ":".join(PREFERRED_TLS_GROUPS_DEFAULT)
+
+
+def test_configure_tls_groups_handles_generator_payload() -> None:
+    """Generator payloads from get_groups() are safely ignored instead of failing or exhausting unexpectedly."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    class _GeneratorGetCtx:
+        def __init__(self) -> None:
+            self.applied: str | None = None
+
+        def get_groups(self) -> object:
+            return (g for g in ("X25519",))
+
+        def set_groups(self, value: str) -> None:
+            self.applied = value
+
+    ctx = _GeneratorGetCtx()
+    assert _configure_tls_groups(ctx, allow_256bit_ecc=True) == PREFERRED_TLS_GROUPS_DEFAULT  # type: ignore[arg-type]
+    assert ctx.applied == ":".join(PREFERRED_TLS_GROUPS_DEFAULT)
+
+
+def test_new_secure_ssl_context_strict_env_preserves_invariants_on_not_implemented(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MAILJET_TLS_STRICT_PQC=1 with NotImplementedError still enforces TLS 1.2+, CERT_REQUIRED, and OP_NO_COMPRESSION."""
+    from mailjet_rest.utils.transport_security import _new_secure_ssl_context
+
+    class _OpenSSL30SSLContext(ssl.SSLContext):
+        def get_groups(self) -> list[str]:
+            msg = "Getting implemented groups requires OpenSSL 3.5 or later."
+            raise NotImplementedError(msg)
+
+        def set_groups(self, groups: str) -> None:
+            _ = groups
+            msg = "unsupported group"
+            raise ssl.SSLError(msg)
+
+    def _fake_create_default_context(
+        purpose: ssl.Purpose = ssl.Purpose.SERVER_AUTH,
+        *,
+        cafile: str | None = None,
+        capath: str | None = None,
+        cadata: str | bytes | None = None,
+    ) -> ssl.SSLContext:
+        ctx = _OpenSSL30SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = purpose == ssl.Purpose.SERVER_AUTH
+        ctx.verify_mode = ssl.CERT_REQUIRED if purpose == ssl.Purpose.SERVER_AUTH else ssl.CERT_NONE
+        if cafile or capath or cadata:
+            ctx.load_verify_locations(cafile=cafile, capath=capath, cadata=cadata)
+        return ctx
+
+    monkeypatch.setenv("MAILJET_TLS_STRICT_PQC", "1")
+    monkeypatch.setattr(ssl, "create_default_context", _fake_create_default_context)
+    ctx = _new_secure_ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True
+    assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+    op_no_comp = getattr(ssl, "OP_NO_COMPRESSION", 0)
+    if op_no_comp:
+        assert (ctx.options & op_no_comp) == op_no_comp

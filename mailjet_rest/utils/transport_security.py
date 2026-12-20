@@ -68,6 +68,16 @@ PREFERRED_TLS_GROUPS_STRICT: Final[tuple[str, ...]] = (
 )
 
 
+_TLS_GROUP_CONFIG_ERRORS: Final[tuple[type[Exception], ...]] = (
+    ssl.SSLError,
+    OSError,
+    ValueError,
+    AttributeError,
+    TypeError,
+    NotImplementedError,
+)
+
+
 def _configure_tls_groups(
     context: ssl.SSLContext,
     *,
@@ -77,7 +87,8 @@ def _configure_tls_groups(
 
     Prioritizes ML-KEM hybrids and higher-bit-security classical curves over
     standalone 256-bit ECC. Gracefully no-ops on Python/OpenSSL builds lacking
-    ``set_groups``.
+    ``set_groups`` or where ``get_groups`` raises ``NotImplementedError`` (for
+    example, Python 3.15 linked against OpenSSL < 3.5).
 
     Returns:
         tuple[str, ...]: The ordered group names applied to *context*, or ``()``.
@@ -90,7 +101,7 @@ def _configure_tls_groups(
     get_groups = getattr(context, "get_groups", None)
     available: set[str] = set()
     if callable(get_groups):
-        with contextlib.suppress(ssl.SSLError, OSError, AttributeError, TypeError):
+        with contextlib.suppress(*_TLS_GROUP_CONFIG_ERRORS):
             raw_groups = get_groups()
             if isinstance(raw_groups, (list, tuple, set, frozenset)):
                 available = {str(g) for g in raw_groups}
@@ -101,13 +112,13 @@ def _configure_tls_groups(
             return ()
         try:
             set_groups(":".join(selected))
-        except (ssl.SSLError, ValueError, OSError):
+        except _TLS_GROUP_CONFIG_ERRORS:
             return ()
         return selected
 
     try:
         set_groups(":".join(candidates))
-    except (ssl.SSLError, ValueError, OSError):
+    except _TLS_GROUP_CONFIG_ERRORS:
         return ()
     return candidates
 
