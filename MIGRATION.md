@@ -1,5 +1,13 @@
 # Migration Guide
 
+## Upgrading from `v1.11.0` to `v1.11.1`
+
+`v1.11.1` is a **drop-in hotfix release** with zero breaking runtime, signature, or typing changes.
+
+- **Fixes #212 (Python 3.15 + OpenSSL `< 3.5`):** Restores compatibility when Python 3.15 is linked against OpenSSL older than 3.5 (such as Ubuntu 24.04 LTS / Heroku-24 shipping `OpenSSL 3.0.13`), where `ssl.SSLContext.get_groups()` raises `NotImplementedError` ([What's New in Python 3.15 — ssl](https://docs.python.org/3/whatsnew/3.15.html#ssl)). Deployments that temporarily pinned `mailjet-rest==1.10.0` can unpin and upgrade directly to `v1.11.1`.
+- **Fail-Closed TLS Invariants Unchanged:** Falling back to the TLS backend's default key-exchange groups preserves the TLS 1.2+ floor (`CWE-326`), `CERT_REQUIRED`, hostname verification (`CWE-295`), and `OP_NO_COMPRESSION`.
+- **OpenSSL Runtime Recommendation:** `OpenSSL 3.0.13` shipped upstream on 30 January 2024 ([OpenSSL 3.0 Series Release Notes](https://openssl-library.org/news/openssl-3.0-notes/)), and upstream **OpenSSL 3.0 LTS** reached End-of-Life on **7 September 2026** ([OpenSSL Release Strategy](https://openssl-library.org/roadmap/)). Distro-maintained OpenSSL 3.0 builds (such as Ubuntu 24.04 LTS security backports) continue to work on `v1.11.1`, while linking Python 3.15 against **OpenSSL 3.5+ LTS** is recommended for active upstream OpenSSL support, `SSLContext.get_groups()` introspection, and hybrid post-quantum key exchange (`SecP384r1MLKEM1024`, `X25519MLKEM768`).
+
 ## Upgrading from `v1.10.x` to `v1.11.0`
 
 `v1.11.0` has **no breaking runtime API changes** compared to `v1.10.x` (the sole compatibility floor change is dropping EOL Python `< 3.11` via `requires-python = ">=3.11"`). All synchronous `Client` callers, `AsyncClient` callers, builders, `warn_unclosed=False` default, `mailjet-apiv3-python/<version>` `User-Agent`, and `mailjet_rest.utils.guardrails` / `mailjet_rest.webhooks` imports remain 100% backward-compatible.

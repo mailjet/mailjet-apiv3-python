@@ -9,6 +9,25 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-20
+
+### Fixed
+
+- **Python 3.15 + OpenSSL `< 3.5` Compatibility (`SSLContext.get_groups()` `NotImplementedError`, Fixes #212):** On Python 3.15 builds linked against OpenSSL older than 3.5 (for example, Ubuntu 24.04 LTS / Heroku-24 shipping `OpenSSL 3.0.13`, or OpenSSL 3.1–3.4), `ssl.SSLContext.get_groups()` exists as a callable method but raises `NotImplementedError` ([What's New in Python 3.15 — ssl](https://docs.python.org/3/whatsnew/3.15.html#ssl)). Hardened `_configure_tls_groups()` in `mailjet_rest/utils/transport_security.py` so recoverable backend capability exceptions across `get_groups()` and `set_groups()` fall through to `set_groups()` and, if rejected there, leave the TLS library's default key-exchange groups intact without interrupting sync or async requests.
+
+### Security
+
+- **Fail-Closed TLS Fallback Preserved:** When `_configure_tls_groups()` falls back to the TLS backend's default groups on OpenSSL `< 3.5`, `mailjet-rest` still enforces `ssl.TLSVersion.TLSv1_2` minimum (`CWE-326`), `ssl.CERT_REQUIRED`, `check_hostname = True` (`CWE-295`), and `OP_NO_COMPRESSION`.
+- **OpenSSL Runtime Lifecycle Advisory:** `OpenSSL 3.0.13` was originally released upstream on 30 January 2024 ([OpenSSL 3.0 Series Release Notes](https://openssl-library.org/news/openssl-3.0-notes/)), and the upstream **OpenSSL 3.0 LTS** branch reached End-of-Life on **7 September 2026** ([OpenSSL Release Strategy](https://openssl-library.org/roadmap/)). While `v1.11.1` restores full compatibility with distro-maintained OpenSSL `< 3.5` builds (such as Ubuntu 24.04 LTS security backports), linking Python 3.15 against **OpenSSL 3.5+ LTS** is recommended for active upstream OpenSSL support, `SSLContext.get_groups()` introspection, and hybrid post-quantum key exchange (`SecP384r1MLKEM1024`, `X25519MLKEM768`).
+
+### Migration Notes (Upgrading from `v1.11.0` or `v1.10.x`)
+
+- **Drop-In Patch Release:** Zero breaking API, signature, or typing changes. Deployments that pinned `mailjet-rest==1.10.0` due to #212 on Python 3.15 + OpenSSL `< 3.5` can upgrade directly to `v1.11.1`.
+
+### Pull Requests Merged
+
+- PR #TBD: Release 1.11.1 (Fixes #212).
+
 ## [1.11.0] - 2026-12-16
 
 ### Added
