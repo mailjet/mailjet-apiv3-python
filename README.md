@@ -85,7 +85,7 @@ This library `mailjet-rest` officially supports the following Python versions an
 - **Python:** `>= 3.11` (`3.11` - `3.15`, including free-threaded `3.14t` for base sync installs)
 - **Platforms & Architectures:** Linux (`x86_64`, `aarch64`), macOS (`arm64` Apple Silicon), and Windows (`x86_64` and native `win-arm64` / `windows-11-arm`)
 
-See [MIGRATION.md](https://github.com/mailjet/mailjet-apiv3-python/blob/master/MIGRATION.md) when upgrading from `v1.10.x` to `v1.11.0`.
+See [MIGRATION.md](https://github.com/mailjet/mailjet-apiv3-python/blob/master/MIGRATION.md) when upgrading from `v1.10.x` or `v1.11.0` to `v1.11.x`.
 
 ## Requirements
 
