@@ -5,14 +5,22 @@ from __future__ import annotations
 import hashlib
 import hmac
 from pathlib import Path
+import ssl
 import time
 
 import pytest
+import requests
 
 from mailjet_rest.client import Client
 from mailjet_rest.config import Config
 from mailjet_rest.utils.guardrails import SecurityGuard
-from mailjet_rest.utils.transport_security import resolve_tls_verify
+from mailjet_rest.utils.transport_security import (
+    SecureHTTPAdapter,
+    _cached_ssl_context,
+    _cached_ssl_context_strict,
+    _new_secure_ssl_context,
+    resolve_tls_verify,
+)
 from mailjet_rest.webhooks import verify_webhook_signature
 
 
@@ -163,3 +171,67 @@ def test_http_and_https_allowed_for_loopback_hosts(loopback_url: str) -> None:
     cfg = Config(api_url=loopback_url)
     assert cfg.api_url == loopback_url
     SecurityGuard.validate_target_url(f"{loopback_url}v3/REST/contact", base_api_url=loopback_url)
+
+
+def test_issue_212_openssl_lt_35_get_groups_not_implemented_client_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #212: Python 3.15 + OpenSSL < 3.5 NotImplementedError from get_groups() must not crash requests."""
+
+    class _OpenSSL30SSLContext(ssl.SSLContext):
+        """Simulate CPython 3.15 linked against OpenSSL < 3.5 (e.g., Ubuntu 24.04 OpenSSL 3.0.13)."""
+
+        def get_groups(self) -> list[str]:
+            msg = "Getting implemented groups requires OpenSSL 3.5 or later."
+            raise NotImplementedError(msg)
+
+        def set_groups(self, groups: str) -> None:
+            _ = groups
+            msg = "[SSL] failed to set groups"
+            raise ssl.SSLError(msg)
+
+    def _fake_create_default_context(
+        purpose: ssl.Purpose = ssl.Purpose.SERVER_AUTH,
+        *,
+        cafile: str | None = None,
+        capath: str | None = None,
+        cadata: str | bytes | None = None,
+    ) -> ssl.SSLContext:
+        ctx = _OpenSSL30SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = purpose == ssl.Purpose.SERVER_AUTH
+        ctx.verify_mode = ssl.CERT_REQUIRED if purpose == ssl.Purpose.SERVER_AUTH else ssl.CERT_NONE
+        if cafile or capath or cadata:
+            ctx.load_verify_locations(cafile=cafile, capath=capath, cadata=cadata)
+        return ctx
+
+    def _fake_send(
+        self: requests.adapters.HTTPAdapter,
+        request: requests.PreparedRequest,
+        **_kwargs: object,
+    ) -> requests.Response:
+        _ = self
+        response = requests.Response()
+        response.status_code = 200
+        response.url = request.url or "https://api.mailjet.com/v3/REST/contact/1"
+        response.headers["Content-Type"] = "application/json"
+        response._content = b'{"Count": 1, "Total": 1, "Data": [{"ID": 1}]}'
+        response.request = request
+        return response
+
+    monkeypatch.setattr(ssl, "create_default_context", _fake_create_default_context)
+    monkeypatch.setattr(SecureHTTPAdapter, "send", _fake_send)
+    _cached_ssl_context.cache_clear()
+    _cached_ssl_context_strict.cache_clear()
+    try:
+        with Client(auth=("key", "secret")) as client:
+            res = client.contact.get(id=1)
+        assert res.status_code == 200
+        assert res.json()["Data"] == [{"ID": 1}]
+
+        ctx = _new_secure_ssl_context()
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.check_hostname is True
+        assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+    finally:
+        _cached_ssl_context.cache_clear()
+        _cached_ssl_context_strict.cache_clear()
