@@ -7,6 +7,7 @@ import hmac
 from pathlib import Path
 import ssl
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -19,6 +20,8 @@ from mailjet_rest.utils.transport_security import (
     _cached_ssl_context,
     _cached_ssl_context_strict,
     _new_secure_ssl_context,
+    build_httpx2_transport,
+    create_tls_context,
     resolve_tls_verify,
 )
 from mailjet_rest.webhooks import verify_webhook_signature
@@ -177,16 +180,20 @@ def test_issue_212_openssl_lt_35_get_groups_not_implemented_client_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #212: Python 3.15 + OpenSSL < 3.5 NotImplementedError from get_groups() must not crash requests."""
+    calls: list[str] = []
 
     class _OpenSSL30SSLContext(ssl.SSLContext):
         """Simulate CPython 3.15 linked against OpenSSL < 3.5 (e.g., Ubuntu 24.04 OpenSSL 3.0.13)."""
 
-        def get_groups(self) -> list[str]:
+        def get_groups(self, *, include_aliases: bool = False) -> list[str]:
+            _ = include_aliases
+            calls.append("get_groups")
             msg = "Getting implemented groups requires OpenSSL 3.5 or later."
             raise NotImplementedError(msg)
 
-        def set_groups(self, groups: str) -> None:
+        def set_groups(self, groups: str, /) -> None:
             _ = groups
+            calls.append("set_groups")
             msg = "[SSL] failed to set groups"
             raise ssl.SSLError(msg)
 
@@ -227,11 +234,66 @@ def test_issue_212_openssl_lt_35_get_groups_not_implemented_client_request(
             res = client.contact.get(id=1)
         assert res.status_code == 200
         assert res.json()["Data"] == [{"ID": 1}]
+        assert calls == ["get_groups", "set_groups"]
 
         ctx = _new_secure_ssl_context()
+        assert isinstance(ctx, _OpenSSL30SSLContext)
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.check_hostname is True
+        assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+        op_no_comp = getattr(ssl, "OP_NO_COMPRESSION", 0)
+        if op_no_comp:
+            assert (ctx.options & op_no_comp) == op_no_comp
+
+        # Verify async transport path (httpx2) also succeeds on OpenSSL < 3.5.
+        captured: dict[str, object] = {}
+        fake_httpx2 = SimpleNamespace(
+            Limits=lambda **kw: kw,
+            AsyncHTTPTransport=lambda **kw: captured.setdefault("transport", kw),
+        )
+        build_httpx2_transport(fake_httpx2, True, pool_connections=5, pool_maxsize=10)
+        transport_kw = captured["transport"]
+        assert isinstance(transport_kw, dict)
+        assert isinstance(transport_kw["verify"], _OpenSSL30SSLContext)
+    finally:
+        _cached_ssl_context.cache_clear()
+        _cached_ssl_context_strict.cache_clear()
+
+
+@pytest.mark.parametrize("set_groups_fails", [True, False])
+def test_issue_212_real_create_default_context_with_ssl_context_methods(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    set_groups_fails: bool,
+) -> None:
+    """Verify unmocked ssl.create_default_context() with Python 3.15 get_groups/set_groups signatures."""
+    calls: list[str] = []
+
+    def _get_groups(_self: ssl.SSLContext, *, include_aliases: bool = False) -> list[str]:
+        _ = include_aliases
+        calls.append("get_groups")
+        msg = "Getting implemented groups requires OpenSSL 3.5 or later."
+        raise NotImplementedError(msg)
+
+    def _set_groups(_self: ssl.SSLContext, groups: str, /) -> None:
+        _ = groups
+        calls.append("set_groups")
+        if set_groups_fails:
+            msg = "unrecognized group"
+            raise ssl.SSLError(msg)
+
+    monkeypatch.setattr(ssl.SSLContext, "get_groups", _get_groups, raising=False)
+    monkeypatch.setattr(ssl.SSLContext, "set_groups", _set_groups, raising=False)
+    monkeypatch.delenv("MAILJET_TLS_STRICT_PQC", raising=False)
+    _cached_ssl_context.cache_clear()
+    _cached_ssl_context_strict.cache_clear()
+    try:
+        ctx = create_tls_context()
+        assert isinstance(ctx, ssl.SSLContext)
         assert ctx.verify_mode == ssl.CERT_REQUIRED
         assert ctx.check_hostname is True
         assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
     finally:
         _cached_ssl_context.cache_clear()
         _cached_ssl_context_strict.cache_clear()
+    assert calls == ["get_groups", "set_groups"]

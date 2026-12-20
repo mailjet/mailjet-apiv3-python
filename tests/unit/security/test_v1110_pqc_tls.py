@@ -142,11 +142,12 @@ def test_configure_tls_groups_get_not_implemented_and_set_ssl_error(
     seen_set_calls: list[str] = []
 
     class _OpenSSL30DummyCtx:
-        def get_groups(self) -> list[str]:
+        def get_groups(self, *, include_aliases: bool = False) -> list[str]:
+            _ = include_aliases
             msg = "Getting implemented groups requires OpenSSL 3.5 or later."
             raise NotImplementedError(msg)
 
-        def set_groups(self, value: str) -> None:
+        def set_groups(self, value: str, /) -> None:
             seen_set_calls.append(value)
             msg = "[SSL] unrecognized group"
             raise ssl.SSLError(msg)
@@ -168,11 +169,12 @@ def test_configure_tls_groups_get_not_implemented_and_set_succeeds(
         def __init__(self) -> None:
             self.applied: str | None = None
 
-        def get_groups(self) -> list[str]:
+        def get_groups(self, *, include_aliases: bool = False) -> list[str]:
+            _ = include_aliases
             msg = "Getting implemented groups requires OpenSSL 3.5 or later."
             raise NotImplementedError(msg)
 
-        def set_groups(self, value: str) -> None:
+        def set_groups(self, value: str, /) -> None:
             self.applied = value
 
     ctx = _WriteOnlyGroupsCtx()
@@ -313,3 +315,28 @@ def test_new_secure_ssl_context_strict_env_preserves_invariants_on_not_implement
     op_no_comp = getattr(ssl, "OP_NO_COMPRESSION", 0)
     if op_no_comp:
         assert (ctx.options & op_no_comp) == op_no_comp
+
+
+@pytest.mark.parametrize("failing_method", ["get_groups", "set_groups"])
+def test_configure_tls_groups_does_not_swallow_unrelated_runtime_error(
+    failing_method: str,
+) -> None:
+    """Catching NotImplementedError must not mask unrelated RuntimeError failures."""
+    from mailjet_rest.utils.transport_security import _configure_tls_groups
+
+    class _RuntimeErrorCtx:
+        def get_groups(self, *, include_aliases: bool = False) -> list[str]:
+            _ = include_aliases
+            if failing_method == "get_groups":
+                msg = "unexpected internal failure"
+                raise RuntimeError(msg)
+            return ["X25519"]
+
+        def set_groups(self, value: str, /) -> None:
+            _ = value
+            if failing_method == "set_groups":
+                msg = "unexpected internal failure"
+                raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="unexpected internal failure"):
+        _configure_tls_groups(_RuntimeErrorCtx(), allow_256bit_ecc=True)  # type: ignore[arg-type]
