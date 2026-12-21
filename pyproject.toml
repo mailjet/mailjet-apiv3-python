@@ -276,7 +276,7 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "non-lowercase-function-name",  # Generated ROUTE_MAP properties preserve camelCase route names
     "non-lowercase-parameter-name",
     "too-many-public-methods",
-    "unnecessary-default-type-arguments",  # Preserve 3-arg Generator for Python 3.10 compatibility
+    "unnecessary-default-type-arguments",  # Preserve 3-arg Generator for Python 3.11+ compatibility
     "SLF",
 ]
     "scripts/*" = [

@@ -79,6 +79,7 @@ jobs:
           pyright mailjet_rest
           slotscheck -m mailjet_rest
           python scripts/check_stubs.py --check
+          python scripts/stamp_sbom.py --check-vex security/mailjet-rest.openvex.json
           python scripts/check_codeql_hygiene.py
           python scripts/verify_openapi_parity.py --allow-missing-specs
 
@@ -109,7 +110,8 @@ jobs:
           python-version: '3.13'
           cache: 'pip'
 
-      - name: Test [speedups] (orjson) canonical JSON fingerprinting
+      # [speedups] is temporarily empty (orjson <= 3.13.0 quarantined); verify stdlib JSON fallback
+      - name: Test quarantined [speedups] stdlib JSON fallback
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[async,speedups,tests]"
@@ -161,7 +163,7 @@ jobs:
         run: python tests/test_boot.py
 
   free-threaded:
-    name: Free-Threaded Python 3.14t (Sync Base)
+    name: Free-Threaded Python 3.14t (Async & Gates)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -175,17 +177,23 @@ jobs:
           python-version: '3.14t'
           cache: 'pip'
 
-      - name: Install base sync package and pure-Python test dependencies
+      - name: Install package with [async,tests] and gate dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
-          pip install pytest responses pyfakefs hypothesis
+          pip install -e ".[async,tests]"
+          pip install slotscheck
 
-      - name: Verify free-threaded interpreter and sync-only import
+      - name: Verify free-threaded interpreter and async/sync imports
         run: |
-          python -c "import sys, mailjet_rest; print('GIL enabled:', sys._is_gil_enabled()); assert mailjet_rest.Client is not None"
+          python -c "import sys, mailjet_rest; print('GIL enabled:', sys._is_gil_enabled()); assert mailjet_rest.Client is not None and mailjet_rest.AsyncClient is not None"
+
+      - name: Run slots, stubs, SemVer, and OpenVEX gates on Python 3.14t
+        run: |
+          slotscheck -m mailjet_rest
+          python scripts/check_stubs.py --check
+          python scripts/stamp_sbom.py --check-vex security/mailjet-rest.openvex.json
 
       - name: Run offline test suite on Python 3.14t
         run: |
-          pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py
+          pytest -v -W error -m "not property_heavy" tests/unit tests/property tests/regression tests/integration/test_local_https_integration.py tests/integration/contracts
           python tests/test_boot.py

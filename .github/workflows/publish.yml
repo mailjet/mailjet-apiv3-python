@@ -159,7 +159,8 @@ jobs:
             --sbom "sbom/mailjet-rest-${VERSION}.cdx.json" \
             --name mailjet-rest \
             --version "${VERSION}" \
-            --purl "pkg:pypi/mailjet-rest@${VERSION}"
+            --purl "pkg:pypi/mailjet-rest@${VERSION}" \
+            --vex security/mailjet-rest.openvex.json
           rm -rf .sbom-tool-venv .sbom-target-venv
 
       - name: Upload SBOM artifact
