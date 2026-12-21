@@ -25,7 +25,8 @@ import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout as RequestsTimeout
 
 from mailjet_rest._httpx_compat import (
-    _httpx2_cache,
+    _httpx2_cache,  # ruff: ignore[unused-import]
+    _resolve_httpx2,
     get_httpx2 as _compat_get_httpx2,
     require_httpx2 as _compat_require_httpx2,
 )
@@ -122,17 +123,14 @@ if not any(isinstance(f, RedactingFilter) for f in logger.filters):
 _EndpointT = TypeVar("_EndpointT")
 _AVAILABLE_ENDPOINTS: Final[tuple[str, ...]] = tuple(sorted(ROUTE_MAP))
 _DRY_RUN_BODY: Final[bytes] = b'{"DryRun":true,"Count":0,"Total":0,"Data":[],"Messages":[]}'
+_lazy_attr_lock = threading.RLock()
 
 
 def _get_httpx2() -> Any:
     compat_mod = sys.modules.get("mailjet_rest._httpx_compat")
     compat_import = getattr(getattr(compat_mod, "importlib", importlib), "import_module", importlib.import_module)
-    if not _httpx2_cache and importlib.import_module is not compat_import:
-        try:
-            mod = importlib.import_module("httpx2")
-        except ImportError:
-            return None
-        _httpx2_cache.append(mod)
+    if importlib.import_module is not compat_import:
+        mod, _exc = _resolve_httpx2(importlib.import_module)
         return mod
     return _compat_get_httpx2()
 
@@ -190,6 +188,11 @@ def __getattr__(name: str) -> Any:
     """
     if name == "_httpx2":
         return _get_httpx2()
+    with _lazy_attr_lock:
+        mod_ns = sys.modules[__name__].__dict__
+        if name in mod_ns:
+            return mod_ns[name]
+    val: Any
     if name in {"AsyncEndpoint", "BaseEndpoint", "Endpoint"}:
         from mailjet_rest.endpoint import (  # ruff: ignore[import-outside-top-level]
             AsyncEndpoint,
@@ -197,19 +200,20 @@ def __getattr__(name: str) -> Any:
             Endpoint,
         )
 
-        return {"AsyncEndpoint": AsyncEndpoint, "BaseEndpoint": BaseEndpoint, "Endpoint": Endpoint}[name]
-    if name == "Retry":
+        val = {"AsyncEndpoint": AsyncEndpoint, "BaseEndpoint": BaseEndpoint, "Endpoint": Endpoint}[name]
+    elif name == "Retry":
         from urllib3.util.retry import Retry  # ruff: ignore[import-outside-top-level]
 
-        globals()[name] = Retry
-        return Retry
-    if name == "_ALLOWED_TRACE_FIELDS":
+        val = Retry
+    elif name == "_ALLOWED_TRACE_FIELDS":
         from mailjet_rest.types import _ALLOWED_TRACE_FIELDS  # ruff: ignore[import-outside-top-level]
 
-        globals()[name] = _ALLOWED_TRACE_FIELDS
-        return _ALLOWED_TRACE_FIELDS
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)
+        val = _ALLOWED_TRACE_FIELDS
+    else:
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+    with _lazy_attr_lock:
+        return sys.modules[__name__].__dict__.setdefault(name, val)
 
 
 class BaseClient:
@@ -451,10 +455,11 @@ class BaseClient:
         self._validate_endpoint_name(name)
         ctor: Any = endpoint_cls
         with self._lock:
-            resolved: _EndpointT = self._endpoint_cache.setdefault(
-                name,
-                ctor(client=self, name=name),
-            )
+            cached_ep: _EndpointT | None = self._endpoint_cache.get(name)
+            if cached_ep is not None:
+                return cached_ep
+            resolved: _EndpointT = ctor(client=self, name=name)
+            self._endpoint_cache[name] = resolved
             return resolved
 
     def _base_headers(self) -> dict[str, str]:
@@ -1122,6 +1127,9 @@ class AsyncClient(BaseClient):
         timeout: Any,  # ruff: ignore[async-function-with-timeout]
         **kwargs: Any,
     ) -> httpx2.Response:
+        if self._closed:
+            msg = "Cannot send requests on a closed AsyncClient."
+            raise RuntimeError(msg)
         httpx2_mod = _require_httpx2()
         default_verify = SecurityGuard.resolve_tls_verify(self.config.verify)
         proxies = kwargs.pop("proxies", None)

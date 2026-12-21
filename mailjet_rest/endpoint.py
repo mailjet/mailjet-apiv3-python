@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+import threading
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from mailjet_rest.utils.routing import (
@@ -508,12 +510,19 @@ _LEGACY_ENDPOINT_LOADERS: dict[str, Any] = {
 }
 
 
+_lazy_attr_lock = threading.RLock()
+
+
 def __getattr__(name: str) -> Any:
     """Resolve legacy v1.9.1 module-level attributes extracted into routing/types/routes.
 
     Returns:
         Any: Resolved module or symbol matching v1.9.1 ``mailjet_rest.endpoint`` attributes.
     """
+    with _lazy_attr_lock:
+        mod_ns = sys.modules[__name__].__dict__
+        if name in mod_ns:
+            return mod_ns[name]
     spec = _LEGACY_ENDPOINT_LOADERS.get(name)
     if spec is None:
         msg = f"module {__name__!r} has no attribute {name!r}"
@@ -552,5 +561,5 @@ def __getattr__(name: str) -> Any:
         import warnings as stdlib_warnings  # ruff: ignore[import-outside-top-level]
 
         val = stdlib_warnings
-    globals()[name] = val
-    return val
+    with _lazy_attr_lock:
+        return sys.modules[__name__].__dict__.setdefault(name, val)
