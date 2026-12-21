@@ -9,21 +9,48 @@ ______________________________________________________________________
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-21
+
 ### Added
 
 - **1.x SemVer Surface Gate (`scripts/check_semver_surface.py`):** Added an automated 1.x SemVer compatibility gate (`--check`, `--json`) validating public exports, call signatures, `__slots__` (including `Endpoint.__call__`, `Endpoint.stream`, and `WebhookVerificationError`), exception MRO, `.pyi` stubs, and `ROUTE_MAP` parity.
 - **OpenVEX v0.2.0 Advisory & SBOM Validation (`security/mailjet-rest.openvex.json`, `scripts/stamp_sbom.py`):** Folded OpenVEX v0.2.0 exploitability attestation into `scripts/stamp_sbom.py` via `--vex <path>` (cross-checking CycloneDX 1.5 release SBOMs) and standalone `--check-vex <path>` (validating `pyproject.toml` `speedups = []` and `mailjet_rest._json.MIN_SAFE_ORJSON_VERSION >= (3, 13, 1)` quarantine parity, strict PEP 440 pre-release rejection, and rejecting `affected`/`under_investigation` statuses).
 - **Expanded Free-Threaded `3.14t` CI Coverage:** Expanded free-threaded CPython `3.14t` CI coverage across `[async,tests]`, `slotscheck`, and contract test gates.
 
+### Changed
+
+- **Subtractive Consolidation (`#207`, `#208`):** Deduplicated TLS/redirect validation and endpoint stream pagination across `mailjet_rest.client` and `mailjet_rest.endpoint`, unified retry/version/PEP 562 helpers in `mailjet_rest.utils`, hardened TLS context configuration, and pruned dead shims.
+- **Supported Security Floor (`SECURITY.md`):** Updated `SECURITY.md` Supported Versions to `1.12.x` (`< 1.12.0` unsupported).
+- **Conda `orjson` Constraint (`conda.recipe/meta.yaml`):** Raised `run_constrained` `orjson >=3.10.0` to `orjson >=3.13.1` and staged CI workflow, `SECURITY.md`, and `security/mailjet-rest.openvex.json` files in `test.source_files`.
+
 ### Fixed
 
 - **Free-Threaded CPython `3.14t` Lock-Outside-Import & PEP 562 Synchronization:** Hardened `mailjet_rest._httpx_compat` (`_resolve_httpx2()` executing `importlib.import_module("httpx2")` outside `_httpx2_lock` with atomic CAS append under `RLock`) and synchronized PEP 562 lazy module attribute binding (import outside lock, bind under `RLock`) across `mailjet_rest.__init__`, `mailjet_rest.client`, `mailjet_rest.endpoint`, `mailjet_rest.utils.__init__`, `mailjet_rest.utils.guardrails`, and `mailjet_rest.utils.html_guard`.
 - **`AsyncClient` Close Guard & Fail-Closed `ssl_context` + `cert` Check:** Added a `self._closed` `RuntimeError` guard at `AsyncClient._execute_request` entry (matching `Client._execute_request` and preventing `isolated=True` requests after `await client.aclose()`), and updated `build_httpx2_transport` in `mailjet_rest.utils.transport_security` to raise `ValueError` when `ssl_context` is combined with `cert` (while falling back to `get_secure_ssl_context(ca_bundle)` when a per-call `ca_bundle` is passed without `cert`).
+- **Push-Only Draft Release Staging (`.github/workflows/publish.yml`):** Guarded `stage-github-release` with `github.event_name == 'push' &&` so draft SBOM staging runs only on `v*` tag pushes.
+- **Isolated `conda-build` Script Fallbacks (`scripts/check_semver_surface.py`, `scripts/stamp_sbom.py`):** Added installed-package `importlib.util.find_spec` fallbacks when `REPO_ROOT / "mailjet_rest"` is absent during isolated `conda-build` test execution.
+- **CodeQL `#113` Unused Import & Hygiene Ratchet (`mailjet_rest/client.py`, `scripts/check_codeql_hygiene.py`):** Removed the top-level `_httpx2_cache` import in `mailjet_rest/client.py` in favor of lazy resolution in `__getattr__()`, and tightened `scripts/check_codeql_hygiene.py` to flag unused `_`-prefixed imports in non-test files.
+- **Mutation & Fuzzing Hygiene (`pyproject.toml`, `tests/fuzz/fuzzer.dict`, `scripts/harvest_fuzzer_dict.py`):** Deselected `test_pep562_lazy_submodules_resolve_without_eager_cold_boot` in `[tool.mutmut].pytest_add_cli_args` (where `mutmut`'s instrumentation wrapper loads `dataclasses` on mutated `mailjet_rest/utils/version.py`), and enriched `tests/fuzz/fuzzer.dict` (`3,945 -> 4,005` entries) from ClusterFuzzLite CI logs and local Atheris runs with `_TYPO_EXACT_HEX_TOKENS` hex-shielding.
 
 ### Security
 
 - **Hardened `manage.sh` Audit Venv Cleanup (`CWE-59`):** Guarded `audit_venv` removal in `manage.sh` with `[ -n "${audit_venv:-}" ] && rm -rf -- "${audit_venv:?}"`.
-- **Ongoing `orjson <= 3.13.0` Quarantine Watch (`CERT VU#691395` / `PYSEC-2026-4403..4406`):** Confirmed `orjson` PyPI latest remains `3.13.0` as of `2026-12-16`; `MIN_SAFE_ORJSON_VERSION = (3, 13, 1)` runtime quarantine in `mailjet_rest._json` and `speedups = []` remain enforced, attested via `security/mailjet-rest.openvex.json` and validated by `scripts/stamp_sbom.py --check-vex` / `--vex`.
+- **Ongoing `orjson <= 3.13.0` & Pre-Release Quarantine (`CERT VU#691395` / `PYSEC-2026-4403..4406`):** Updated `mailjet_rest._json._is_safe_orjson()` to reject PEP 440 pre-release/dev suffixes (`3.13.1rc1`, `3.13.1a1`, `3.13.1b1`, `3.13.1dev0`, `3.13.1.dev0`, `3.14.0rc1`) alongside `orjson <= 3.13.0`; `speedups = []` remains enforced and attested via `security/mailjet-rest.openvex.json` and `scripts/stamp_sbom.py --check-vex` / `--vex`.
+
+### Migration Notes (Upgrading from `v1.11.x`)
+
+- **Zero Breaking Changes:** Drop-in `1.x` minor release verified by `scripts/check_semver_surface.py --check` (all 6 surfaces: exports, signatures, `__slots__`, exception MRO, `.pyi` stubs, and `ROUTE_MAP`).
+- **Security Floor & Runtime Quarantine:** Security fixes target `1.12.x` (`< 1.12.0` unsupported in `SECURITY.md`). `mailjet_rest._json` rejects `orjson <= 3.13.0` and pre-release builds, and `conda.recipe/meta.yaml` constrains `orjson >=3.13.1`.
+
+### Pull Requests Merged
+
+- PR #216: Release 1.12.0.
+- PR #211: docs(v1.12.0): document 3.14t lock-outside-import, AsyncClient guard, and SemVer/OpenVEX gates (6/6).
+- PR #210: ci(gates): add 1.x semver surface gate.
+- PR #209: ci(gates): fold OpenVEX v0.2.0 into stamp_sbom, harden manage.sh, and update CI.
+- PR #208: refactor(utils): unify retry/version/PEP 562 helpers, harden TLS context, and prune dead shims.
+- PR #207: refactor(client): deduplicate TLS/redirect checks and endpoint stream pagination.
+- PR #206: fix(concurrency): harden 3.14t lock-outside-import and AsyncClient close guard.
 
 ## [1.11.1] - 2026-12-20
 
@@ -611,6 +638,10 @@ ______________________________________________________________________
 
 \* *This Changelog was automatically generated by [github_changelog_generator](https://github.com/github-changelog-generator/github-changelog-generator)*
 
+[1.10.0]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.9.1...v1.10.0
+[1.11.0]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.10.0...v1.11.0
+[1.11.1]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.11.0...v1.11.1
+[1.12.0]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.11.1...v1.12.0
 [1.4.0]: https://github.com/mailjet/mailjet-apiv3-python/releases/tag/v1.4.0
 [1.5.0]: https://github.com/mailjet/mailjet-apiv3-python/releases/tag/v1.5.0
 [1.5.1]: https://github.com/mailjet/mailjet-apiv3-python/releases/tag/v1.5.1
@@ -619,4 +650,4 @@ ______________________________________________________________________
 [1.8.0]: https://github.com/mailjet/mailjet-apiv3-python/releases/tag/v1.8.0
 [1.9.0]: https://github.com/mailjet/mailjet-apiv3-python/releases/tag/v1.9.0
 [1.9.1]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.9.0...v1.9.1
-[unreleased]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.9.1...HEAD
+[unreleased]: https://github.com/mailjet/mailjet-apiv3-python/compare/v1.12.0...HEAD

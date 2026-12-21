@@ -241,3 +241,41 @@ def test_ci_workflows_wire_314t_async_semver_and_openvex_gates() -> None:
     publish_yml = (REPO_ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
     assert "python scripts/check_semver_surface.py --check" in publish_yml
     assert "--vex security/mailjet-rest.openvex.json" in publish_yml
+    stage_idx = publish_yml.index("stage-github-release:")
+    publish_idx = publish_yml.index("  publish:", stage_idx)
+    stage_block = publish_yml[stage_idx:publish_idx]
+    assert "github.event_name == 'push' &&" in stage_block
+    assert "--paginate" in stage_block
+
+
+def test_security_md_supported_versions_and_isolated_conda_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SECURITY.md enforces < 1.12.0 floor and SemVer/SBOM helpers fall back to installed package."""
+    security_md = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    rows: set[tuple[str, str]] = set()
+    for line in security_md.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) == 2 and not all(set(c) <= {"-"} for c in cells):
+            rows.add((cells[0], cells[1]))
+    assert rows == {
+        ("Version", "Supported"),
+        ("1.12.x", ":white_check_mark:"),
+        ("< 1.12.0", ":x:"),
+    }
+
+    fake_repo = tmp_path / "isolated_conda_workdir"
+    fake_repo.mkdir()
+    monkeypatch.setattr(check_semver_surface, "REPO_ROOT", fake_repo)
+    assert check_semver_surface.check_typing_stubs() == []
+
+    (fake_repo / "pyproject.toml").write_text(
+        '[project]\nname = "mailjet-rest"\n[project.optional-dependencies]\nspeedups = []\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(stamp_sbom, "REPO_ROOT", fake_repo)
+    stamp_sbom.check_quarantine_parity(fake_repo)

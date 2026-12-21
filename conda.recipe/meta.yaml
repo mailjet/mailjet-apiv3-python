@@ -36,7 +36,7 @@ requirements:
     - typing-extensions >=4.7.1  # [py<312]
   run_constrained:
     - httpx2 >=2.7.0
-    - orjson >=3.10.0
+    - orjson >=3.13.1
 
 test:
   imports:
@@ -48,9 +48,14 @@ test:
     - .clusterfuzzlite/build.sh
     - .github/workflows/cflite_batch.yml
     - .github/workflows/cflite_pr.yml
+    - .github/workflows/commit_checks.yaml
+    - .github/workflows/publish.yml
+    - .github/workflows/security.yml
+    - SECURITY.md
     - pyproject.toml
     - samples/
     - scripts/
+    - security/mailjet-rest.openvex.json
     - tests/__init__.py
     - tests/fuzz/
     - tests/integration/fixtures/openapi_operations_manifest.json

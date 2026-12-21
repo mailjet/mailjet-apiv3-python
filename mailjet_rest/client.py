@@ -25,7 +25,6 @@ import requests
 from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout as RequestsTimeout
 
 from mailjet_rest._httpx_compat import (
-    _httpx2_cache,  # ruff: ignore[unused-import]
     _resolve_httpx2,
     get_httpx2 as _compat_get_httpx2,
     require_httpx2 as _compat_require_httpx2,
@@ -188,6 +187,10 @@ def __getattr__(name: str) -> Any:
     """
     if name == "_httpx2":
         return _get_httpx2()
+    if name == "_httpx2_cache":
+        from mailjet_rest._httpx_compat import _httpx2_cache  # ruff: ignore[import-outside-top-level]
+
+        return _httpx2_cache
     with _lazy_attr_lock:
         mod_ns = sys.modules[__name__].__dict__
         if name in mod_ns:

@@ -141,6 +141,11 @@ class TestJsonCompat:
             "3.12.9",
             "3.13.0",
             "3.13.0post1",
+            "3.13.1rc1",
+            "3.13.1a1",
+            "3.13.1dev0",
+            "3.13.1.dev0",
+            "3.14.0rc1",
             ...,
             123,
             "3.13",
@@ -170,7 +175,7 @@ class TestJsonCompat:
                 sys.modules["orjson"] = saved_orjson
             importlib.reload(mj_json)
 
-    @pytest.mark.parametrize("safe_version", ["3.13.1", "3.14.0", "4.0.0"])
+    @pytest.mark.parametrize("safe_version", ["3.13.1", "3.13.1.post1", "3.14.0", "4.0.0"])
     def test_patched_orjson_versions_enable_fast_path(self, safe_version: str) -> None:
         """Patched orjson releases (>= 3.13.1) set HAS_ORJSON=True and route dumps/loads through orjson."""
         calls: list[tuple[str, Any]] = []

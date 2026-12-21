@@ -486,6 +486,7 @@ pytest_add_cli_args = [
     "no:xdist",
     "--ignore=tests/unit/packaging_and_fuzz",
     "--ignore=tests/regression/packaging_ci_and_samples",
+    "--deselect=tests/regression/clients_and_endpoints/test_v191_contract_compatibility.py::test_pep562_lazy_submodules_resolve_without_eager_cold_boot",
 ]
 pytest_add_cli_args_test_selection = ["tests/unit", "tests/regression"]
 

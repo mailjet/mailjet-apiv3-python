@@ -7,8 +7,7 @@ We currently provide security updates for the active major version of the Mailje
 | Version  | Supported          |
 | -------- | ------------------ |
 | 1.12.x   | :white_check_mark: |
-| 1.11.x   | :white_check_mark: |
-| < 1.11.1 | :x:                |
+| < 1.12.0 | :x:                |
 
 # Vulnerability Disclosure
 
@@ -52,5 +51,5 @@ In alignment with CNSA 2.0 and post-quantum TLS guidance, `mailjet-rest` hardens
 - **Strict PQC / P-384 Mode:** Set `MAILJET_TLS_STRICT_PQC=1` or pass `allow_256bit_ecc=False` to `SecurityGuard.create_tls_context(allow_256bit_ecc=False)` to use `PREFERRED_TLS_GROUPS_STRICT`, omitting standalone 256-bit classical curves (`SecP256r1MLKEM768`, `X25519`, `prime256v1`).
 - **Custom `ssl_context` & Verification Enforcement:** Both `Client(..., ssl_context=...)` and `AsyncClient(..., ssl_context=...)` accept a validated stdlib `ssl.SSLContext` (`CERT_NONE` and `check_hostname=False` are rejected under CWE-295). `build_httpx2_transport()` fails closed with `ValueError` if `ssl_context` is combined with `cert` (and falls back to `get_secure_ssl_context(ca_bundle)` when a per-call `ca_bundle` is supplied without `cert`), and `AsyncClient._execute_request()` enforces the closed-client `RuntimeError` guard even for `isolated=True` requests. `SecurityGuard.resolve_tls_verify()` strictly rejects `verify=False` and `verify=None`, and `SecureHTTPAdapter.cert_verify()` clears `conn.ca_certs` / `conn.ca_cert_dir` while isolating mismatched per-call CA contexts via `_build_tls_context()` so `urllib3` never mutates the adapter's cached `SSLContext` trust store.
 - **Webhook Verification Unaffected:** Mailjet webhook signature verification (`mailjet_rest.webhooks.verify_webhook_signature` and `mailjet_rest.webhooks.verify_webhook_payload`) uses symmetric HMAC-SHA256, which retains 128-bit+ quantum resistance against Grover's algorithm and is unaffected by ECC/asymmetric key-exchange deprecation.
-- **Optional `orjson` Runtime Quarantine (`CERT VU#691395`):** Because `orjson <= 3.13.0` is affected by `CERT VU#691395` (`PYSEC-2026-4403..4406`), `mailjet-rest[speedups]` is temporarily empty and `mailjet_rest._json` enforces `MIN_SAFE_ORJSON_VERSION = (3, 13, 1)` at import time, automatically quarantining older `orjson` builds (`HAS_ORJSON = False`) to Python's standard library `json` module.
+- **Optional `orjson` Runtime Quarantine (`CERT VU#691395`):** Because `orjson <= 3.13.0` is affected by `CERT VU#691395` (`PYSEC-2026-4403..4406`), `mailjet-rest[speedups]` is temporarily empty, `mailjet_rest._json` enforces `MIN_SAFE_ORJSON_VERSION = (3, 13, 1)` at import time and rejects both `orjson <= 3.13.0` and pre-release builds (automatically quarantining them with `HAS_ORJSON = False` to Python's standard library `json` module), and `conda.recipe/meta.yaml` constrains `orjson >=3.13.1`.
 - **Machine-Readable OpenVEX v0.2.0 Advisory & SBOM Validation:** Vulnerability exploitability status (including the `CERT VU#691395` `orjson` quarantine watch) is published in `security/mailjet-rest.openvex.json` (OpenVEX v0.2.0) and validated against `pyproject.toml`, `mailjet_rest._json`, and CycloneDX 1.5 release SBOMs via `python scripts/stamp_sbom.py --check-vex security/mailjet-rest.openvex.json` (standalone) and `--vex security/mailjet-rest.openvex.json` (with `--sbom`).
