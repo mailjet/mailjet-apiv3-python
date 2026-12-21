@@ -288,6 +288,12 @@ def test_pyproject_mutmut_only_mutate_and_shell_scripts() -> None:
     }
     assert expected_modules.issubset(only_mutate)
 
+    cli_args = pyproject["tool"]["mutmut"]["pytest_add_cli_args"]
+    assert (
+        "--deselect=tests/regression/clients_and_endpoints/test_v191_contract_compatibility.py::"
+        "test_pep562_lazy_submodules_resolve_without_eager_cold_boot"
+    ) in cli_args
+
     manage_path = REPO_ROOT / "manage.sh"
     if not manage_path.is_file():
         return

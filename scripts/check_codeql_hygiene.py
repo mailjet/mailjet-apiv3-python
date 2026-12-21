@@ -204,6 +204,7 @@ def _check_unused_imports(
     exports = _collect_all_exports(tree)
     skip_lines = _collect_type_checking_lines(tree)
     used_names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+    is_non_test = not rel_path.startswith("tests/")
     findings: list[HygieneFinding] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -213,13 +214,14 @@ def _check_unused_imports(
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
             continue
         line_text = lines[node.lineno - 1] if 0 < node.lineno <= len(lines) else ""
-        if "noqa" in line_text or "unused-import" in line_text or "F401" in line_text:
+        if "noqa" in line_text or "F401" in line_text or (not is_non_test and "unused-import" in line_text):
             continue
         for alias in node.names:
             if alias.name == "*":
                 continue
             bound = alias.asname or alias.name.split(".")[0]
-            if bound not in used_names and bound not in exports and not bound.startswith("_"):
+            should_check = bound != "_" if is_non_test else not bound.startswith("_")
+            if bound not in used_names and bound not in exports and should_check:
                 findings.append(
                     HygieneFinding(
                         rule="py/unused-import",

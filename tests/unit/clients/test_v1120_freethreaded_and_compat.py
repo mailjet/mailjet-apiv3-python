@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import builtins
 import importlib
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 import mailjet_rest._httpx_compat as compat
+import mailjet_rest.client as client_mod
 import mailjet_rest.endpoint as endpoint_mod
-from mailjet_rest.client import AsyncClient, Client
 
 
 def test_httpx2_cache_lock_outside_import_and_cas_singleton(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,8 +147,8 @@ def test_endpoint_cache_singleton_identity_under_contention(monkeypatch: pytest.
             self.name = name
             ctor_calls.append(self)
 
-    with Client(auth=("key", "secret")) as client:
-        monkeypatch.setattr(Client, "_validate_endpoint_name", _sync_validate)
+    with client_mod.Client(auth=("key", "secret")) as client:
+        monkeypatch.setattr(client_mod.Client, "_validate_endpoint_name", _sync_validate)
         results: list[Any] = [None, None]
         errors: list[Exception] = []
 
@@ -175,7 +177,7 @@ def test_async_client_isolated_request_after_aclose_raises_runtime_error() -> No
         pytest.skip("httpx2 is not installed")
 
     async def _run() -> None:
-        aclient = AsyncClient(auth=("key", "secret"))
+        aclient = client_mod.AsyncClient(auth=("key", "secret"))
         await aclient.aclose()
         with pytest.raises(RuntimeError, match="closed AsyncClient"):
             await aclient._execute_request(
@@ -189,3 +191,18 @@ def test_async_client_isolated_request_after_aclose_raises_runtime_error() -> No
             )
 
     asyncio.run(_run())
+
+
+def test_client_httpx2_cache_is_lazy_without_toplevel_import() -> None:
+    """mailjet_rest.client resolves _httpx2_cache lazily without a top-level unused import."""
+    assert client_mod._httpx2_cache is compat._httpx2_cache  # type: ignore[attr-defined]
+    assert client_mod.__file__ is not None
+    client_path = Path(client_mod.__file__).resolve()
+    tree = ast.parse(client_path.read_text(encoding="utf-8"))
+    top_level_imported = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module == "mailjet_rest._httpx_compat"
+        for alias in node.names
+    }
+    assert "_httpx2_cache" not in top_level_imported
