@@ -72,6 +72,44 @@ if TYPE_CHECKING:
 __all__ = ["AsyncEndpoint", "BaseEndpoint", "Endpoint"]
 
 
+def _init_stream_state(
+    endpoint: BaseEndpoint,
+    method: HttpMethod,
+    filters: QueryFilters | None,
+    chunk_size: int,
+    max_items: int | None,
+) -> tuple[dict[str, Any], int | None]:
+    """Validate stream arguments and return normalized filters and initial offset.
+
+    Returns:
+        tuple[dict[str, Any], int | None]: Normalized filters and initial offset (or ``None`` when ``max_items == 0``).
+    """
+    endpoint._validate_stream_args(method, chunk_size, max_items)  # ruff: ignore[private-member-access]
+    current_filters, current_offset = endpoint._normalize_stream_filters(filters, chunk_size)  # ruff: ignore[private-member-access]
+    return current_filters, None if max_items == 0 else current_offset
+
+
+def _consume_stream_page(
+    endpoint: BaseEndpoint,
+    response: Any,
+    page_limit: int,
+    current_offset: int,
+    max_items: int | None,
+    yielded: int,
+) -> tuple[list[dict[str, Any]], int, int | None]:
+    """Extract, slice, and compute next pagination offset for a single stream page.
+
+    Returns:
+        tuple[list[dict[str, Any]], int, int | None]: Items to yield, updated yielded count, and next offset.
+    """
+    data = endpoint._extract_stream_page(response)  # ruff: ignore[private-member-access]
+    page_slice = data if max_items is None else data[: max(0, max_items - yielded)]
+    new_yielded = yielded + len(page_slice)
+    if max_items is not None and new_yielded >= max_items:
+        return page_slice, new_yielded, None
+    return page_slice, new_yielded, endpoint._next_stream_offset(data, page_limit, current_offset)  # ruff: ignore[private-member-access]
+
+
 class BaseEndpoint:
     """Shared URL routing, header composition, and pagination base for sync and async endpoints."""
 
@@ -262,29 +300,17 @@ class Endpoint(BaseEndpoint):
         Yields:
             dict[str, Any]: Individual resource objects from paginated ``Data`` arrays.
         """
-        self._validate_stream_args(method, chunk_size, max_items)
-        current_filters, current_offset = self._normalize_stream_filters(filters, chunk_size)
-        if max_items == 0:
-            return
-
+        current_filters, next_offset = _init_stream_state(self, method, filters, chunk_size, max_items)
         yielded = 0
-        next_offset: int | None = current_offset
         while next_offset is not None:
             page_filters, page_limit = self._prepare_stream_page(
                 current_filters, next_offset, chunk_size, max_items, yielded
             )
-            data = self._extract_stream_page(self.get(id=id, filters=page_filters, action_id=action_id, **kwargs))
-            if max_items is None:
-                yield from data
-                yielded += len(data)
-            else:
-                remaining = max_items - yielded
-                page_slice = data[:remaining]
-                yield from page_slice
-                yielded += len(page_slice)
-                if yielded >= max_items:
-                    return
-            next_offset = self._next_stream_offset(data, page_limit, next_offset)
+            response = self.get(id=id, filters=page_filters, action_id=action_id, **kwargs)
+            page_slice, yielded, next_offset = _consume_stream_page(
+                self, response, page_limit, next_offset, max_items, yielded
+            )
+            yield from page_slice
 
     def create(
         self,
@@ -412,27 +438,18 @@ class AsyncEndpoint(BaseEndpoint):
         Yields:
             dict[str, Any]: Individual resource objects from paginated ``Data`` arrays.
         """
-        self._validate_stream_args(method, chunk_size, max_items)
-        current_filters, current_offset = self._normalize_stream_filters(filters, chunk_size)
-        if max_items == 0:
-            return
-
+        current_filters, next_offset = _init_stream_state(self, method, filters, chunk_size, max_items)
         yielded = 0
-        while True:
+        while next_offset is not None:
             page_filters, page_limit = self._prepare_stream_page(
-                current_filters, current_offset, chunk_size, max_items, yielded
+                current_filters, next_offset, chunk_size, max_items, yielded
             )
             response = await self.get(id=id, filters=page_filters, action_id=action_id, **kwargs)
-            data = self._extract_stream_page(response)
-            for item in data:
+            page_slice, yielded, next_offset = _consume_stream_page(
+                self, response, page_limit, next_offset, max_items, yielded
+            )
+            for item in page_slice:
                 yield item
-                yielded += 1
-                if max_items is not None and yielded >= max_items:
-                    return
-            next_offset = self._next_stream_offset(data, page_limit, current_offset)
-            if next_offset is None:
-                return
-            current_offset = next_offset
 
     async def create(
         self,
