@@ -128,28 +128,28 @@ def sanitize_error_text(raw: Any, *, max_chars: int) -> str:
     return _LOG_CONTROL_CHAR_RE.sub(" ", text)
 
 
+def _has_response_attr_override(response: Any, attr_override: str) -> bool:
+    if type(response).__module__ == "unittest.mock":
+        return True
+    resp_dict = getattr(response, "__dict__", None)
+    if isinstance(resp_dict, dict) and attr_override in resp_dict:
+        return True
+    return attr_override in type(response).__dict__ and type(response).__module__ != "requests.models"
+
+
 def _raw_bytes_with_declared_encoding(
     response: Any,
     attr_override: str,
 ) -> tuple[bytes | bytearray, str | None] | None:
-    if type(response).__module__ == "unittest.mock":
-        return None
-    resp_dict = getattr(response, "__dict__", None)
-    if isinstance(resp_dict, dict) and attr_override in resp_dict:
-        return None
-    if attr_override in type(response).__dict__ and type(response).__module__ != "requests.models":
+    if _has_response_attr_override(response, attr_override):
         return None
     enc = getattr(response, "encoding", _MISSING)
     if enc is _MISSING or (enc is not None and not isinstance(enc, str)):
         return None
     raw_content = getattr(response, "content", _MISSING)
-    if raw_content is _MISSING:
-        return None
     if raw_content is None:
         return (b"", enc)
-    if isinstance(raw_content, (bytes, bytearray)):
-        return (raw_content, enc)
-    return None
+    return (raw_content, enc) if isinstance(raw_content, (bytes, bytearray)) else None
 
 
 def read_bounded_response_text(

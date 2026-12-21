@@ -125,50 +125,55 @@ def _is_active_seekable_stream(item: Any) -> bool:
     return not callable(seekable_fn) or bool(seekable_fn())
 
 
-def _iter_stream_nodes(data: Any, files: Any) -> list[Any]:
+def _walk_stream_nodes(
+    data: Any,
+    files: Any,
+    predicate: Callable[[Any], bool],
+    *,
+    stop_on_first: bool = False,
+) -> list[Any]:
     nodes: list[Any] = []
     stack: list[tuple[Any, int]] = [(data, 0), (files, 0)]
     while stack:
         item, depth = stack.pop()
-        if item is None or depth > 4:
+        if item is None or isinstance(item, (bytes, bytearray, str)) or depth > 4:
             continue
-        if _is_active_seekable_stream(item):
+        if predicate(item):
             nodes.append(item)
+            if stop_on_first:
+                return nodes
         elif isinstance(item, (Mapping, list, tuple)):
             children = item.values() if isinstance(item, Mapping) else item
             stack.extend((elem, depth + 1) for elem in children)
     return nodes
+
+
+def _iter_stream_nodes(data: Any, files: Any) -> list[Any]:
+    return _walk_stream_nodes(data, files, _is_active_seekable_stream)
 
 
 def _iter_raw_stream_nodes(data: Any, files: Any) -> list[Any]:
-    nodes: list[Any] = []
-    stack: list[tuple[Any, int]] = [(data, 0), (files, 0)]
-    while stack:
-        item, depth = stack.pop()
-        if item is None or depth > 4:
-            continue
-        if callable(getattr(item, "seek", None)):
-            nodes.append(item)
-        elif isinstance(item, (Mapping, list, tuple)):
-            children = item.values() if isinstance(item, Mapping) else item
-            stack.extend((elem, depth + 1) for elem in children)
-    return nodes
+    return _walk_stream_nodes(data, files, lambda item: callable(getattr(item, "seek", None)))
+
+
+def _is_unseekable_readable(item: Any) -> bool:
+    if getattr(item, "closed", False):
+        return True
+    seekable_fn = getattr(item, "seekable", None)
+    if callable(seekable_fn) and not seekable_fn():
+        return True
+    if not (callable(getattr(item, "seek", None)) and callable(getattr(item, "tell", None))):
+        return True
+    try:
+        pos = item.tell()
+        return not isinstance(pos, int) or isinstance(pos, bool)
+    except (OSError, ValueError):
+        return True
 
 
 def _is_unseekable_node(item: Any) -> bool:
     if callable(getattr(item, "read", None)):
-        if getattr(item, "closed", False):
-            return True
-        seekable_fn = getattr(item, "seekable", None)
-        if callable(seekable_fn) and not seekable_fn():
-            return True
-        if not (callable(getattr(item, "seek", None)) and callable(getattr(item, "tell", None))):
-            return True
-        try:
-            pos = item.tell()
-            return not isinstance(pos, int) or isinstance(pos, bool)
-        except (OSError, ValueError):
-            return True
+        return _is_unseekable_readable(item)
     return isinstance(item, (Iterator, AsyncIterator)) or hasattr(item, "__aiter__")
 
 
@@ -178,17 +183,7 @@ def has_unseekable_stream(data: Any, files: Any = None) -> bool:
     Returns:
         bool: True when an unseekable readable stream is present.
     """
-    stack: list[tuple[Any, int]] = [(data, 0), (files, 0)]
-    while stack:
-        item, depth = stack.pop()
-        if item is None or isinstance(item, (bytes, bytearray, str)) or depth > 4:
-            continue
-        if _is_unseekable_node(item):
-            return True
-        if isinstance(item, (Mapping, list, tuple)):
-            children = item.values() if isinstance(item, Mapping) else item
-            stack.extend((elem, depth + 1) for elem in children)
-    return False
+    return bool(_walk_stream_nodes(data, files, _is_unseekable_node, stop_on_first=True))
 
 
 def snapshot_stream_offsets(data: Any, files: Any) -> dict[int, int]:
@@ -235,7 +230,23 @@ def reset_stream_pointers(
             item.seek(0)
 
 
-async def _check_async_retry_response(
+def _prepare_retry_state(
+    raw_retries: int,
+    max_retries_limit: int,
+    method: str,
+    allowed_methods: tuple[str, ...],
+    data: Any,
+    files: Any,
+) -> tuple[int, dict[int, int]]:
+    if isinstance(raw_retries, bool) or not isinstance(raw_retries, int) or raw_retries < 0:
+        msg = f"max_retries must be a non-negative integer, got {raw_retries!r}."
+        raise ValueError(msg)
+    unseekable = has_unseekable_stream(data, files)
+    max_retries = 0 if unseekable else (min(raw_retries, max_retries_limit) if method in allowed_methods else 0)
+    return max_retries, snapshot_stream_offsets(data, files)
+
+
+def _compute_response_retry_delay(
     response: Any,
     attempt: int,
     max_retries: int,
@@ -257,7 +268,31 @@ async def _check_async_retry_response(
     log.warning(
         "Transient HTTP %s on %s %s; retry %d/%d in %.2fs", status, method, url, attempt + 1, max_retries, delay
     )
-    if not getattr(response, "is_closed", True):
+    return delay
+
+
+async def _check_async_retry_response(
+    response: Any,
+    attempt: int,
+    max_retries: int,
+    method: str,
+    url: str,
+    *,
+    log: logging.Logger,
+    transient_status_codes: frozenset[int],
+    max_delay: float,
+) -> float | None:
+    delay = _compute_response_retry_delay(
+        response,
+        attempt,
+        max_retries,
+        method,
+        url,
+        log=log,
+        transient_status_codes=transient_status_codes,
+        max_delay=max_delay,
+    )
+    if delay is not None and not getattr(response, "is_closed", True):
         with suppress(Exception):
             await response.aclose()
     return delay
@@ -310,11 +345,9 @@ async def run_async_with_retries(
     """
     import asyncio  # ruff: ignore[import-outside-top-level]
 
-    if isinstance(raw_retries, bool) or not isinstance(raw_retries, int) or raw_retries < 0:
-        msg = f"max_retries must be a non-negative integer, got {raw_retries!r}."
-        raise ValueError(msg)
-    unseekable = has_unseekable_stream(data, files)
-    max_retries = 0 if unseekable else (min(raw_retries, max_retries_limit) if method in allowed_methods else 0)
+    max_retries, initial_offsets = _prepare_retry_state(
+        raw_retries, max_retries_limit, method, allowed_methods, data, files
+    )
     retryable_errors: tuple[type[Exception], ...] = (
         httpx2_mod.TimeoutException,
         httpx2_mod.NetworkError,
@@ -322,7 +355,6 @@ async def run_async_with_retries(
         httpx2_mod.ProxyError,
     )
 
-    initial_offsets = snapshot_stream_offsets(data, files)
     for attempt in range(max_retries + 1):
         if attempt > 0:
             reset_stream_pointers(data, files, initial_offsets)
@@ -374,13 +406,9 @@ def run_sync_with_retries(
     Returns:
         Any: Final HTTP response returned by ``send_fn``.
     """
-    if isinstance(raw_retries, bool) or not isinstance(raw_retries, int) or raw_retries < 0:
-        msg = f"max_retries must be a non-negative integer, got {raw_retries!r}."
-        raise ValueError(msg)
-    unseekable = has_unseekable_stream(data, files)
-    max_retries = 0 if unseekable else (min(raw_retries, max_retries_limit) if method in allowed_methods else 0)
-
-    initial_offsets = snapshot_stream_offsets(data, files)
+    max_retries, initial_offsets = _prepare_retry_state(
+        raw_retries, max_retries_limit, method, allowed_methods, data, files
+    )
     for attempt in range(max_retries + 1):
         if attempt > 0:
             reset_stream_pointers(data, files, initial_offsets)
@@ -391,17 +419,19 @@ def run_sync_with_retries(
         except retryable_errors as exc:
             delay = _handle_retryable_exception(exc, attempt, max_retries, method, url, max_delay=max_delay, log=log)
         else:
-            status = getattr(response, "status_code", None)
-            if attempt >= max_retries or status not in transient_status_codes:
+            delay_or_done = _compute_response_retry_delay(
+                response,
+                attempt,
+                max_retries,
+                method,
+                url,
+                log=log,
+                transient_status_codes=transient_status_codes,
+                max_delay=max_delay,
+            )
+            if delay_or_done is None:
                 return response
-            resp_headers = getattr(response, "headers", None)
-            retry_after = (
-                resp_headers.get("Retry-After") or resp_headers.get("retry-after") if resp_headers is not None else None
-            )
-            delay = compute_retry_delay(attempt, retry_after, max_delay=max_delay)
-            log.warning(
-                "Transient HTTP %s on %s %s; retry %d/%d in %.2fs", status, method, url, attempt + 1, max_retries, delay
-            )
+            delay = delay_or_done
             if hasattr(response, "close"):
                 with suppress(Exception):
                     response.close()
