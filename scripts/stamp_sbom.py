@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -138,7 +139,12 @@ def check_quarantine_parity(repo_root: Path = REPO_ROOT) -> None:
     if speedups != []:
         msg = f"pyproject.toml optional-dependencies.speedups must be [], got {speedups!r}."
         raise ValueError(msg)
-    json_src = (repo_root / "mailjet_rest" / "_json.py").read_text(encoding="utf-8")
+    json_path = repo_root / "mailjet_rest" / "_json.py"
+    if not json_path.is_file() and repo_root == REPO_ROOT:
+        spec = importlib.util.find_spec("mailjet_rest._json")
+        if spec is not None and spec.origin is not None:
+            json_path = Path(spec.origin).resolve()
+    json_src = json_path.read_text(encoding="utf-8")
     match = _FLOOR_RE.search(json_src)
     if match is None or (int(match.group(1)), int(match.group(2)), int(match.group(3))) < MIN_SAFE_ORJSON:
         msg = "mailjet_rest/_json.py must enforce MIN_SAFE_ORJSON_VERSION >= (3, 13, 1)."

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import importlib
+import importlib.util
 import inspect
 import json
 import sys
@@ -447,7 +448,15 @@ def check_typing_stubs(package_dir: Path | None = None) -> list[SemVerFinding]:
     Returns:
         list[SemVerFinding]: Any missing typing marker or stub files.
     """
-    pkg_dir = package_dir if package_dir is not None else REPO_ROOT / "mailjet_rest"
+    if package_dir is not None:
+        pkg_dir = package_dir
+    else:
+        repo_pkg = REPO_ROOT / "mailjet_rest"
+        if repo_pkg.is_dir():
+            pkg_dir = repo_pkg
+        else:
+            spec = importlib.util.find_spec("mailjet_rest")
+            pkg_dir = Path(spec.origin).resolve().parent if spec is not None and spec.origin is not None else repo_pkg
     return [
         SemVerFinding(surface="typing_stubs", symbol=f"mailjet_rest/{f}", message=f"Missing {pkg_dir / f}")
         for f in EXPECTED_STUB_FILES

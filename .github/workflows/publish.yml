@@ -184,7 +184,7 @@ jobs:
   stage-github-release:
     name: Stage Draft GitHub Release & SBOM
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && (needs.build.outputs.is_stable == 'true' || needs.build.outputs.is_rc == 'true')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && (needs.build.outputs.is_stable == 'true' || needs.build.outputs.is_rc == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write

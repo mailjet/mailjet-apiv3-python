@@ -1,10 +1,10 @@
 # Migration Guide
 
-## `v1.11.1 -> v1.12.0` (Unreleased)
+## Upgrading from `v1.11.x` to `v1.12.0`
 
 - **Zero Breaking Changes (`scripts/check_semver_surface.py --check`):** `v1.12.0` maintains 100% 1.x backward compatibility across public exports, call signatures, `__slots__` (including `Endpoint.__call__`, `Endpoint.stream`, and `WebhookVerificationError`), exception MRO, `.pyi` stubs, and `ROUTE_MAP`, enforced automatically by `scripts/check_semver_surface.py --check`.
 - **Free-Threaded CPython `3.14t` Synchronization & `AsyncClient` Close Guard:** `mailjet_rest._httpx_compat` (`_httpx2_cache` lock-outside-import + atomic CAS) and PEP 562 lazy module attribute binding across `mailjet_rest/__init__.py`, `client.py`, `endpoint.py`, `utils/__init__.py`, `utils/guardrails.py`, and `utils/html_guard.py` are synchronized for free-threaded CPython `3.14t`, with expanded `3.14t` `[async,tests]`, `slotscheck`, and contract CI coverage. `AsyncClient._execute_request` now enforces `self._closed` at entry (raising `RuntimeError` on `isolated=True` requests after `await client.aclose()`), and `build_httpx2_transport` fails closed (`ValueError`) if `ssl_context` is combined with `cert` (while falling back to `get_secure_ssl_context(ca_bundle)` when a per-call `ca_bundle` is supplied without `cert`).
-- **Unchanged `orjson` Quarantine Status (`CERT VU#691395`) & OpenVEX Attestation:** As of `2026-12-16`, upstream `orjson` latest on PyPI remains `3.13.0`. `mailjet-rest[speedups]` stays empty and `mailjet_rest._json` continues quarantining `orjson < 3.13.1` to stdlib `json` until upstream `orjson >= 3.13.1` is published, attested in `security/mailjet-rest.openvex.json` and validated via `scripts/stamp_sbom.py --check-vex` / `--vex`.
+- **Ongoing `orjson` Quarantine (`CERT VU#691395`), Conda Constraint & Security Floor:** Upstream `orjson` latest on PyPI remains `3.13.0`. `mailjet-rest[speedups]` stays empty, `mailjet_rest._json` rejects both `orjson <= 3.13.0` and PEP 440 pre-release/dev builds (`3.13.1rc1`, `3.13.1a1`, `3.13.1dev0`), `conda.recipe/meta.yaml` constrains `orjson >=3.13.1`, and `SECURITY.md` sets `< 1.12.0` as unsupported, attested in `security/mailjet-rest.openvex.json` and validated via `scripts/stamp_sbom.py --check-vex` / `--vex`.
 
 ## Upgrading from `v1.11.0` to `v1.11.1`
 

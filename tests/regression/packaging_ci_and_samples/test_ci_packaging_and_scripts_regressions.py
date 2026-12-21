@@ -72,7 +72,7 @@ def test_conda_meta_yaml_optional_httpx2_and_git_describe_tag() -> None:
     constrained_section = re.search(r"\n  run_constrained:\n(.*?)(?=\ntest:)", meta, flags=re.DOTALL)
     assert constrained_section is not None
     assert "httpx2 >=2.7.0" in constrained_section.group(1)
-    assert "orjson >=3.10.0" in constrained_section.group(1)
+    assert "orjson >=3.13.1" in constrained_section.group(1)
 
     test_requires = re.search(r"\n  requires:\n(.*?)(?=\n  commands:)", meta, flags=re.DOTALL)
     assert test_requires is not None
